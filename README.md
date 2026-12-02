@@ -83,27 +83,27 @@ More captures, scale checks and motion frames are in [docs/meniscus/](docs/menis
 
 - GNOME Shell **51**
 - Wayland session
-- \`gnome-extensions\`, \`glib-compile-schemas\`, \`zip\` and \`unzip\`
+- `gnome-extensions`, `glib-compile-schemas`, `zip` and `unzip`
 - Bash
 
 GJS, Gio, St, Clutter, GTK4 and Libadwaita are provided by the GNOME desktop. Battery information comes from UPower. Media lyrics use LRCLIB and need network access; NOVA does not require an account or a NOVA-hosted service.
 
 ### Install from source
 
-The simplest route is to clone the repository and run the included installer. It builds a bundle, strictly compiles the current GSettings schema, adds \`schemas/gschemas.compiled\`, checks the archive and installs the extension for your user.
+The simplest route is to clone the repository and run the included installer. It builds a bundle, strictly compiles the current GSettings schema, adds `schemas/gschemas.compiled`, checks the archive and installs the extension for your user.
 
-\`\`\`bash
+```bash
 git clone https://github.com/apurbooooo/Nova-Island.git
 cd Nova-Island
 bash scripts/install.sh
-\`\`\`
+```
 
 On Wayland, **log out and back in** so GNOME Shell loads the newly installed JavaScript. Then enable NOVA and open its settings:
 
-\`\`\`bash
+```bash
 gnome-extensions enable nova-island@fromapurbo
 gnome-extensions prefs nova-island@fromapurbo
-\`\`\`
+```
 
 You can also open Preferences from GNOME Extensions or the optional NOVA Island Settings launcher installed by the script.
 
@@ -116,7 +116,7 @@ For step-by-step instructions, update/uninstall guidance and troubleshooting, se
 - **Hover** over the compact Island to preview it.
 - **Click** to pin or unpin the expanded Island.
 - **Mouse wheel:** scroll over the Island to move to the next or previous enabled module.
-- **Keyboard:** use \`Ctrl+Alt+Tab\` to focus NOVA, \`Enter\` or \`Space\` to activate, \`Down\` to reach preview controls and \`Escape\` to collapse.
+- **Keyboard:** use `Ctrl+Alt+Tab` to focus NOVA, `Enter` or `Space` to activate, `Down` to reach preview controls and `Escape` to collapse.
 - **Calendar:** the calendar control opens GNOME's native calendar and notifications menu.
 - **Battery:** configure the indicator, percentage, charging animation and time-to-full under **Preferences → Modules → Battery**.
 - **Shape:** switch between Pill and Notch under **Preferences → Appearance → Island Shape**.
@@ -149,7 +149,7 @@ Scrollable areas, buttons, search fields and sliders keep their own input; wheel
 
 NOVA's test suite includes pure GJS tests, mock D-Bus providers and isolated GNOME Shell 51.1 Wayland smoke tests. Start with the basic checks below; see the [Testing guide](docs/TESTING.md) for unit, Shell, battery, motion and screenshot procedures, and [Compatibility](docs/COMPATIBILITY.md) for recorded evidence and limitations.
 
-\`\`\`bash
+```bash
 node --check extension.js
 node --check prefs.js
 find src tests -name '*.js' -exec node --check {} +
@@ -157,7 +157,7 @@ glib-compile-schemas --strict --dry-run schemas
 gjs -m tests/battery.js
 gjs -m tests/meniscus.js
 gjs -m tests/designTokens.js
-\`\`\`
+```
 
 The full Shell tests require an isolated GNOME Shell 51.1 Wayland compositor. Headless results are not a substitute for testing on physical GPUs, real notification actions, assistive technologies and different hardware.
 
