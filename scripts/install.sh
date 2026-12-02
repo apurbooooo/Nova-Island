@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -Eeuo pipefail
 
-ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
+ROOT="$(cd -- "$(dirname -- "\${BASH_SOURCE[0]}")/.." && pwd)"
 UUID="nova-island@fromapurbo"
 SCHEMA_ID="org.gnome.shell.extensions.nova-island"
 
@@ -17,7 +17,9 @@ if [[ ! -f "$ROOT/metadata.json" || ! -f "$ROOT/schemas/$SCHEMA_ID.gschema.xml" 
   exit 1
 fi
 
-tmp_dir="$(mktemp -d "${TMPDIR:-/tmp}/nova-island-install.XXXXXX")"
+cd "$ROOT"
+
+tmp_dir="$(mktemp -d "\${TMPDIR:-/tmp}/nova-island-install.XXXXXX")"
 trap 'rm -rf "$tmp_dir"' EXIT
 
 schema_stage="$tmp_dir/schema-entry/schemas"
@@ -35,7 +37,7 @@ gnome-extensions pack --force \
   --extra-source=tools \
   --extra-source=INSTALL.txt \
   --out-dir="$tmp_dir" \
-  "$ROOT"
+  .
 
 bundle="$tmp_dir/$UUID.shell-extension.zip"
 if [[ ! -f "$bundle" ]]; then
@@ -43,27 +45,33 @@ if [[ ! -f "$bundle" ]]; then
   exit 1
 fi
 
-# The GNOME pack command includes the XML schema; add the freshly compiled
-# schema at the exact path expected by GNOME Shell.
-(
-  cd "$tmp_dir/schema-entry"
-  zip -q "$bundle" schemas/gschemas.compiled
-)
+# Some pack-tool versions omit the compiled schema. Add the freshly compiled
+# file only when it is not already present, avoiding duplicate ZIP entries.
+if ! unzip -Z1 "$bundle" | grep -Fxq 'schemas/gschemas.compiled'; then
+  (
+    cd "$tmp_dir/schema-entry"
+    zip -q "$bundle" schemas/gschemas.compiled
+  )
+fi
 
 printf 'Checking bundle integrity...\n'
 unzip -tq "$bundle"
+if ! unzip -Z1 "$bundle" | grep -Fxq 'schemas/gschemas.compiled'; then
+  printf 'The bundle is missing schemas/gschemas.compiled.\n' >&2
+  exit 1
+fi
 
 printf 'Installing %s...\n' "$UUID"
 gnome-extensions install --force "$bundle"
 
-data_home="${XDG_DATA_HOME:-$HOME/.local/share}"
+data_home="\${XDG_DATA_HOME:-$HOME/.local/share}"
 launcher="$ROOT/applications/nova-island-settings.desktop"
 if [[ -f "$launcher" ]]; then
   install -Dm644 "$launcher" "$data_home/applications/nova-island-settings.desktop"
 fi
 
 version="$(sed -n 's/^[[:space:]]*"version-name":[[:space:]]*"\([^"]*\)".*/\1/p' "$ROOT/metadata.json" | head -n 1)"
-printf '\nNOVA Island %s is installed.\n' "${version:-from source}"
+printf '\nNOVA Island %s is installed.\n' "\${version:-from source}"
 printf 'On Wayland, log out and back in to load updated extension code.\n'
 printf 'Then run:\n'
 printf '  gnome-extensions enable %s\n' "$UUID"
