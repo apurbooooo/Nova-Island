@@ -1,69 +1,42 @@
-NOVA Island 0.6.0 — Meniscus
+NOVA Island 0.6.1
+GNOME Shell 51 · Wayland · UUID nova-island@fromapurbo
 
-Metadata: version 14, version-name 0.6.0; GNOME Shell 51.
-- Clock: compact and expanded time/date re-read the wall clock (and its
-  timezone) whenever the Clock module is shown again after switching modules.
-- Compact media pill: artwork, title, visualizer while playing, pause/stop
-  state when not; long titles ellipsize.
-- Media Player and Lyrics share a dark, heavily blurred album-artwork backdrop
-  painted through the Meniscus silhouette and crossfaded with the media accents over 480 ms.
-- Lyrics shows the cover, track title, artist, album and sync status. Four
-  visualizer bars appear during playback when the visualizer is enabled.
-- An automatic expansion opens Time when available. Explicit module defaults,
-  manual selections and media or notification event previews still apply.
+INSTALL
 
-INSTALL ON GNOME SHELL / WAYLAND
+From the repository root, run:
 
-  gnome-extensions install --force ./dist/nova-island@fromapurbo-0.6.0.shell-extension.zip
+  ./scripts/install.sh
 
-Log out of GNOME and log back in to load the new extension code, then run:
+The script strictly compiles the current GSettings schema in a temporary
+directory, builds the extension, adds schemas/gschemas.compiled to the bundle,
+checks the archive, installs the extension for the current user, and installs
+the optional NOVA Settings desktop launcher. It does not modify source files.
+
+On Wayland, log out and back in after installation so GNOME Shell loads the
+updated JavaScript. Then run:
 
   gnome-extensions enable nova-island@fromapurbo
   gnome-extensions prefs nova-island@fromapurbo
 
-Clock Font now applies immediately to both the compact and expanded Clock
-module time labels, and to their Preferences previews. Size, weight, spacing
-and alignment remain controlled by their existing settings/styles. System
-Default restores the original inherited font. No new settings or fonts are
-required for this fix. Clock fonts already installed for 0.5.1 remain available. First-time font setup still uses the
-existing Preferences Install fonts button, or tools/install-fonts.js, followed
-by logout/login. Fonts, licenses, schema defaults and all visual assets are
-unchanged from 0.5.1. The Clock Font subtitle now reflects both clock sizes.
-Wayland cannot restart Shell in place.
+See docs/INSTALLATION.md for requirements, update, uninstall and troubleshooting
+instructions.
 
-USE
+FEATURE HIGHLIGHTS
 
-Hover the small compact Island pill at the top of the screen:
-- Wheel down: next enabled, available module in priority order.
-- Wheel up: previous module, with wrapping at either end.
-- A manual selection updates the compact contents immediately and is used when
-  expanding that module, subject to its existing expanded-visibility setting.
-- Explicit wheel selection can reach modules excluded from automatic compact
-  display. Existing priorities and compact/expanded visibility settings remain
-  unchanged. The playing media pill and automatic Time expansion each follow their own
-  priority rules. Disabling
-  the selected module or losing availability falls back to automatic priority.
-- Scroll input does not itself open, close or pin the Island. The existing
-  hover-expand preference still applies when the pointer enters the pill.
+- Meniscus surface with two selectable shapes: Pill and panel-attached Notch.
+- Compact clock with a live battery ring, battery percentage, and charging
+  animation powered by UPower.
+- Charging, pending-charge, fully charged, discharging and unavailable states.
+- Clock → Quick Settings → Media Player → Notifications → Productivity →
+  Clipboard → Emoji → Screenshot Studio → System Monitor navigation order.
+- Hover preview, click-to-pin, keyboard navigation and mouse-wheel module
+  switching.
+- MPRIS media controls, artwork, visualizer and LRCLIB lyrics.
+- Notifications, Focus/DND, calendar, world clocks, stopwatch, countdown and
+  Pomodoro.
+- Clipboard manager, emoji picker, Screenshot Studio, System Monitor and
+  Quick Settings.
+- Customization Studio with themes, shape selection, layout and motion controls.
 
-While expanded, the compact top pill remains a scroll target. Non-interactive
-headers and outer backgrounds can also switch modules. Scrollable bodies,
-buttons, search fields, sliders and other controls retain their own input.
-The navigation dock keeps its original appearance, clicks and tooltips; the
-module-switch wheel target has moved from that dock to the Island itself.
-
-Smooth input accumulates to a logical wheel step, with a 140 ms minimum switch
-interval, direction/idle reset and duplicate-emulated-event suppression. One
-input event switches at most once. Eligible vertical gestures are consumed;
-horizontal, content, control, outside and single-candidate events propagate.
-Selection is session-local and clears when the extension is disabled.
-
-BUILD FROM THIS SOURCE DIRECTORY
-
-  glib-compile-schemas --strict --dry-run schemas
-  gnome-extensions pack --force --extra-source=src --extra-source=applications \
-    --extra-source=LICENSE --extra-source=fonts --extra-source=tools \
-    --extra-source=INSTALL.txt --out-dir=/tmp .
-
-Copy the generic output /tmp/nova-island@fromapurbo.shell-extension.zip to a
-versioned 0.6.0 filename.
+The extension keeps its existing UUID and GSettings schema so updates preserve
+user preferences. NOVA is distributed under GNU GPL version 2 or later.
