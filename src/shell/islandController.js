@@ -7,7 +7,7 @@ import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import {EventEmitter as EventBus} from 'resource:///org/gnome/shell/misc/signals.js';
 
 import {ModuleScroll} from '../shared/moduleScroll.js';
-import {CONTENT_TOP, FLARE} from '../shared/meniscus.js';
+import {CONTENT_TOP, IslandShape, PILL_CLEARANCE} from '../shared/meniscus.js';
 import {MODULES, MODULE_ICONS, meniscusPaint} from '../shared/studio.js';
 import {IslandScrollAction} from './islandScrollAction.js';
 import {AnimationEngine, motionEnabled} from './animationEngine.js';
@@ -25,11 +25,14 @@ export class IslandController {
     #bus = new EventBus();
     #state = new StateManager(this.#bus);
     #button;
+    #notchButton;
+    #notchStrut;
     #preview;
     #panel;
     #placement = PanelPlacement.HIDDEN;
     #instances = new Map();
     #compactHost;
+    #placeholder;
     #expandedHost;
     #moduleButtons = new Map();
     #moduleTabs;
@@ -72,9 +75,20 @@ export class IslandController {
             visible: false,
         });
         this.#button = button;
-        lifecycle.add(() => button.destroy());
-        button.get_accessible().set_description('Activate to open or collapse the preview. Press Down to reach preview controls.');
-        button.add_accessible_state(Atk.StateType.EXPANDABLE);
+        const notchButton = new St.Button({
+            name: 'nova-island-notch',
+            style_class: 'nova-island',
+            reactive: true,
+            can_focus: true,
+            button_mask: St.ButtonMask.PRIMARY,
+            visible: false,
+        });
+        this.#notchButton = notchButton;
+        for (const control of [button, notchButton]) {
+            lifecycle.add(() => control.destroy());
+            control.get_accessible().set_description('Activate to open or collapse the preview. Press Down to reach preview controls.');
+            control.add_accessible_state(Atk.StateType.EXPANDABLE);
+        }
         const preview = new St.Bin({
             name: 'nova-island-preview',
             style_class: 'nova-island-popover',
@@ -88,9 +102,9 @@ export class IslandController {
         this.#compactHost = makeHost();
         this.#expandedHost = makeHost();
         button.set_child(this.#compactHost);
-        const placeholder = new St.Icon({icon_name: 'open-menu-symbolic', icon_size: 14,
+        this.#placeholder = new St.Icon({icon_name: 'open-menu-symbolic', icon_size: 14,
             x_align: Clutter.ActorAlign.CENTER, y_align: Clutter.ActorAlign.CENTER});
-        this.#compactHost.add_child(placeholder);
+        this.#compactHost.add_child(this.#placeholder);
         for (const id of this.#widgets.ids()) {
             const widget = this.#widgets.create(id, lifecycle, peek => this.#onWidgetChanged(id, peek), this.#settings);
             if (widget.clickPreview)
@@ -161,9 +175,17 @@ export class IslandController {
         Main.layoutManager.uiGroup.set_child_below_sibling(preview, Main.messageTray);
         lifecycle.add(() => Main.layoutManager.removeChrome(preview));
         // The silhouette is drawn beneath the preview by one non-reactive layer.
-        this.#meniscus = new MeniscusLayer(Main.layoutManager.uiGroup, preview);
+        this.#meniscus = new MeniscusLayer(Main.layoutManager.uiGroup, preview, this.#compactHost);
         lifecycle.add(() => this.#meniscus.destroy());
-        this.#animation = new AnimationEngine(preview, this.#meniscus, this.#settings);
+        Main.layoutManager.addChrome(notchButton);
+        Main.layoutManager.uiGroup.set_child_above_sibling(notchButton, preview);
+        lifecycle.add(() => Main.layoutManager.removeChrome(notchButton));
+        this.#notchStrut = new Clutter.Actor({name: 'nova-notch-reservation', reactive: false});
+        lifecycle.add(() => {
+            this.#reserveNotch(null);
+            this.#notchStrut.destroy();
+        });
+        this.#animation = new AnimationEngine(preview, this.#meniscus, this.#settings, this.#compactHost);
         for (const property of ['x', 'y', 'width', 'height', 'visible'])
             lifecycle.connect(preview, `notify::${property}`, () => this.#syncMeniscus());
         this.#theme = St.ThemeContext.get_for_stage(global.stage);
@@ -172,15 +194,17 @@ export class IslandController {
         this.#panel = new PanelAdapter(Main.panel, Main.layoutManager, button, lifecycle,
             queueLayout, () => this.#collapseImmediately());
         Main.ctrlAltTabManager.addGroup(button, 'NOVA Island', 'preferences-system-time-symbolic', {
-            focusCallback: () => button.grab_key_focus(),
+            focusCallback: () => this.#compactControl.grab_key_focus(),
         });
 
         this.#bindInput();
         lifecycle.connect(this.#bus, 'state-changed', () => this.#render(true));
         lifecycle.connect(button, 'notify::allocation', queueLayout);
         // The surface is styled inline, so CSS :hover/:focus cannot reach it.
-        for (const signal of ['key-focus-in', 'key-focus-out', 'notify::hover'])
-            lifecycle.connect(button, signal, () => this.#paintSurfaces());
+        for (const control of [button, notchButton]) {
+            for (const signal of ['key-focus-in', 'key-focus-out', 'notify::hover'])
+                lifecycle.connect(control, signal, () => this.#paintSurfaces());
+        }
         lifecycle.connect(Main.layoutManager, 'monitors-changed', queueLayout);
         lifecycle.connect(global.display, 'workareas-changed', queueLayout);
         lifecycle.connect(global.display, 'in-fullscreen-changed', queueLayout);
@@ -204,9 +228,17 @@ export class IslandController {
         this.#syncLayout();
     }
 
+    get #isNotch() {
+        return this.#settings.islandShape === IslandShape.NOTCH;
+    }
+
+    get #compactControl() {
+        return this.#isNotch ? this.#notchButton : this.#button;
+    }
+
     #bindInput() {
         const lifecycle = this.#lifecycle;
-        for (const actor of [this.#button, this.#preview]) {
+        for (const actor of [this.#button, this.#notchButton, this.#preview]) {
             const wheel = new ModuleScroll();
             actor.add_action_full('nova-island-wheel', Clutter.EventPhase.CAPTURE,
                 new IslandScrollAction(event => this.#onIslandScroll(actor, event, wheel)));
@@ -215,7 +247,7 @@ export class IslandController {
             lifecycle.connect(motion, 'enter', () => {
                 this.#cancelCollapse();
                 this.#cancelTrackTimer();
-                if (actor === this.#button && this.#expanded && !this.#panel.calendarOpen &&
+                if (actor === this.#compactControl && this.#expanded && !this.#panel.calendarOpen &&
                     this.#settings.get('hover-expand', true))
                     this.#state.hover();
             });
@@ -227,12 +259,12 @@ export class IslandController {
             actor.add_action(keys);
             lifecycle.connect(keys, 'key-press', () => this.#onKeyPress(actor, keys));
         }
-        lifecycle.connect(this.#button, 'clicked', () => {
-            this.#activate();
-            // After activation: adding the drop queues a relayout, and the
-            // expansion must read the pill's settled allocation first.
-            this.#animation.ripple(this.#compactHost);
-        });
+        for (const control of [this.#button, this.#notchButton]) {
+            lifecycle.connect(control, 'clicked', () => {
+                this.#activate();
+                this.#animation.ripple(this.#compactHost);
+            });
+        }
     }
 
     #syncIndicator(animate) {
@@ -270,7 +302,7 @@ export class IslandController {
         }
         if (node !== actor)
             return false;
-        if (actor === this.#button)
+        if (actor === this.#compactControl)
             return true;
         // Only structural background or a non-interactive header is opt-in.
         // Other module content remains untouched even without a ScrollView.
@@ -283,7 +315,7 @@ export class IslandController {
             !this.#state.visible || !this.#isIslandScrollTarget(actor, event))
             return Clutter.EVENT_PROPAGATE;
 
-        const compact = actor === this.#button;
+        const compact = actor === this.#compactControl;
         const candidates = this.#widgets.candidates(this.#instances, this.#settings,
             compact ? 'compact' : 'expanded', compact);
         if (candidates.length < 2)
@@ -351,10 +383,10 @@ export class IslandController {
             this.#cancelCollapse();
             this.#state.collapse();
             if (actor === this.#preview)
-                this.#button.grab_key_focus();
+                this.#compactControl.grab_key_focus();
             return Clutter.EVENT_STOP;
         }
-        if (actor === this.#button && symbol === Clutter.KEY_Down &&
+        if (actor === this.#compactControl && symbol === Clutter.KEY_Down &&
             this.#preview.navigate_focus(null, St.DirectionType.TAB_FORWARD, false)) {
             this.#cancelTrackTimer();
             return Clutter.EVENT_STOP;
@@ -408,7 +440,7 @@ export class IslandController {
     #collapseAfterLeave() {
         const [x, y] = global.get_pointer();
         const actor = global.stage.get_actor_at_pos(Clutter.PickMode.REACTIVE, x, y);
-        if (actor && (this.#button.contains(actor) || this.#preview.contains(actor)))
+        if (actor && (this.#compactControl.contains(actor) || this.#preview.contains(actor)))
             return;
 
         if (this.#state.expanded) {
@@ -451,10 +483,10 @@ export class IslandController {
     }
 
     #paintSurfaces(tokens = this.#settings.appearance) {
-        const button = this.#button;
+        const button = this.#compactControl;
         const emphasis = emphasisFor(button.has_key_focus(), this.#state.pinned, button.hover, this.#state.expanded);
-        applyAppearance(button, tokens, true, emphasis);
-        applyAppearance(this.#preview, tokens, false, emphasis);
+        for (const actor of [this.#button, this.#notchButton, this.#preview])
+            applyAppearance(actor, tokens);
         this.#meniscus.setPaint(meniscusPaint(tokens, emphasis));
         this.#syncAccent(tokens);
     }
@@ -471,25 +503,63 @@ export class IslandController {
             mediaOpen ? media.backdrop : null, animate, color => media?.paintAccent(color));
     }
 
-    // Pill, panel line and settled body in stage pixels.
+    #panelBottom() {
+        const [, y] = Main.panel.get_transformed_position();
+        return y + Main.panel.get_transformed_size()[1];
+    }
+
+    // A top-edge strut protects maximized windows. Its height stays at the
+    // compact depth while the expanded surface is free to overlay the desktop.
+    #reserveNotch(monitor, bottom = 0) {
+        const actor = this.#notchStrut;
+        if (!monitor) {
+            if (actor.get_parent())
+                Main.layoutManager.removeChrome(actor);
+            return;
+        }
+        actor.set_position(monitor.x, monitor.y);
+        actor.set_size(monitor.width, Math.ceil(bottom) - monitor.y);
+        if (!actor.get_parent())
+            Main.layoutManager.addChrome(actor, {affectsStruts: true});
+    }
+
     #syncMeniscus() {
         const button = this.#button;
-        if (this.#shuttingDown || !button.mapped || !button.has_allocation())
+        if (this.#shuttingDown || !button.mapped)
+            return;
+        if (button.has_allocation()) {
+            const [x, y] = button.get_transformed_position();
+            const [width, height] = button.get_transformed_size();
+            if (width > 0 && height > 0)
+                this.#anchor = {x, y, width, height};
+        }
+        if (!this.#anchor)
             return;
         const scale = this.#theme.scale_factor;
-        const [x, y] = button.get_transformed_position();
-        const [width, height] = button.get_transformed_size();
-        const [, panelY] = Main.panel.get_transformed_position();
-        const [, panelHeight] = Main.panel.get_transformed_size();
-        const floating = this.#placement === PanelPlacement.FLOATING;
-        const line = floating ? y + height : Math.max(y + height, panelY + panelHeight);
+        const line = this.#panelBottom();
+        const compact = {...this.#anchor};
+        const notch = this.#isNotch;
+        const {primaryMonitor: monitor} = Main.layoutManager;
+        if (notch) {
+            compact.y = line;
+            this.#notchButton.set_position(compact.x, compact.y);
+            this.#notchButton.set_size(compact.width, compact.height);
+        }
+        this.#reserveNotch(notch ? monitor : null, compact.y + compact.height);
+
         const preview = this.#preview;
-        const body = preview.visible || this.#state.expanded ? {x: preview.x, y: preview.y, width: preview.width, height: preview.height}
-            : this.#previewTarget ?? {x: x - width / 2, y: line, width: width * 2, height: 160 * scale};
-        this.#meniscus.setGeometry({neckLeft: x, neckRight: x + width, top: y + height, line,
-            flare: floating ? 0 : FLARE * scale, bodyLeft: body.x, bodyRight: body.x + body.width,
-            bodyBottom: body.y + body.height, radius: this.#settings.appearance['border-radius'] * scale, scale});
-        this.#meniscus.visible = button.visible;
+        const expanded = preview.visible || this.#state.expanded
+            ? {x: preview.x, y: preview.y, width: preview.width, height: preview.height}
+            : compact;
+        this.#meniscus.setGeometry({mode: this.#settings.islandShape, compact, expanded,
+            radius: this.#settings.appearance['border-radius'] * scale, scale});
+
+        // Wait for Mutter to move the work-area boundary before painting any
+        // compact pixels below the panel, including on a live mode switch.
+        const reserved = !notch || (monitor &&
+            Main.layoutManager.getWorkAreaForMonitor(monitor.index).y >= compact.y + compact.height);
+        this.#notchButton.visible = notch && reserved;
+        this.#meniscus.visible = reserved;
     }
 
     // A new notification briefly takes the compact slot, then hands it back
@@ -574,7 +644,7 @@ export class IslandController {
             const from = ids.find(id => this.#instances.get(id) === previous);
             this.#animation.switchContent(this.#expanded.expanded, Math.sign(order(selected[0]) - order(from)));
         }
-        this.#compactHost.get_first_child().visible = !this.#compact;
+        this.#placeholder.visible = !this.#compact;
         this.#syncAccent();
         if (!this.#expanded)
             this.#collapseImmediately();
@@ -638,6 +708,12 @@ export class IslandController {
         this.#updateAppearance();
         this.#updateWidgets();
         this.#updateAccessibleName();
+        if (key === 'island-shape') {
+            const focus = this.#button.has_key_focus() || this.#notchButton.has_key_focus();
+            this.#render(false);
+            if (focus)
+                this.#compactControl.grab_key_focus();
+        }
         this.#queueLayout();
     }
 
@@ -661,14 +737,11 @@ export class IslandController {
 
         const workArea = Main.layoutManager.getWorkAreaForMonitor(primaryMonitor.index);
         const {x: anchorX, y: anchorY, width: anchorWidth, height: anchorHeight} = this.#anchor;
-        const [, panelY] = Main.panel.get_transformed_position();
-        const [, panelHeight] = Main.panel.get_transformed_size();
-        const top = this.#placement === PanelPlacement.FLOATING
-            ? anchorY + anchorHeight : panelY + panelHeight;
+        const notch = this.#isNotch;
+        const top = !notch && this.#placement === PanelPlacement.FLOATING
+            ? anchorY + anchorHeight : this.#panelBottom();
         const layout = this.#settings.layout;
-        // The body hangs from the panel line; its shoulders take CONTENT_TOP,
-        // added so configured heights keep their content area.
-        layout.topOffset = 0;
+        layout.topOffset = notch ? 0 : PILL_CLEARANCE;
         layout.expandedHeight += CONTENT_TOP;
         if (this.#expanded?.lyricsOpen) {
             layout.expandedWidth = this.#settings.get('lyrics-width', 620);
@@ -687,7 +760,9 @@ export class IslandController {
             layout.expandedHeight = Math.max(minHeight + CONTENT_TOP,
                 Math.min(Number.isFinite(natural) ? Math.ceil(natural / scale) : layout.expandedHeight, Math.max(maxHeight, layout.expandedHeight)));
         }
-        const bounds = previewBounds(workArea, top, anchorX + anchorWidth / 2, layout, this.#theme.scale_factor);
+        const panelAnchored = this.#placement === PanelPlacement.PANEL || notch;
+        const bounds = previewBounds(workArea, top, anchorX + anchorWidth / 2, layout, this.#theme.scale_factor,
+            panelAnchored);
         if (bounds && !Object.values(bounds).every(Number.isFinite)) {
             return this.#previewTarget;
         }
@@ -752,7 +827,7 @@ export class IslandController {
             return;
 
         const widget = this.#state.expanded ? this.#expanded : this.#compact ?? this.#expanded;
-        this.#button.accessible_name = widget
+        this.#compactControl.accessible_name = widget
             ? `NOVA Island, ${widget.describe(this.#state.expanded)}` : 'NOVA Island';
     }
 
@@ -768,10 +843,20 @@ export class IslandController {
             this.#animation.hide();
             this.#previewTarget = null;
             button.hide();
+            this.#notchButton.hide();
+            this.#reserveNotch(null);
             this.#meniscus.visible = false;
             return;
         }
 
+        const control = this.#compactControl;
+        if (this.#compactHost.get_parent() !== control) {
+            this.#compactHost.get_parent().set_child(null);
+            control.set_child(this.#compactHost);
+        }
+        button.reactive = button.can_focus = control === button;
+        if (control === button)
+            this.#notchButton.hide();
         const expanded = this.#state.expanded;
         if (!expanded) {
             this.#tooltip.hide();
@@ -782,18 +867,18 @@ export class IslandController {
         if (!target)
             this.#animation.hide();
         else if (!animate || expanded !== Boolean(this.#previewTarget))
-            this.#animation.present(target, this.#anchor, expanded, animate, this.#expanded?.expanded);
+            this.#animation.present(target, expanded, animate, this.#expanded?.expanded);
         this.#previewTarget = expanded ? target : null;
         // Content-fitted modules settle their size once styled and allocated.
         if (expanded && this.#expanded?.fit)
             this.#queueLayout();
 
-        applyPinnedStyle(button, this.#state.pinned);
+        applyPinnedStyle(control, this.#state.pinned);
         applyPinnedStyle(this.#preview, this.#state.pinned);
         if (expanded)
-            button.add_accessible_state(Atk.StateType.EXPANDED);
+            control.add_accessible_state(Atk.StateType.EXPANDED);
         else
-            button.remove_accessible_state(Atk.StateType.EXPANDED);
+            control.remove_accessible_state(Atk.StateType.EXPANDED);
         this.#updateAppearance();
         this.#updateAccessibleName();
         button.show();

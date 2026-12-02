@@ -7,7 +7,7 @@ import {color, combo, group, spin, toggle} from './src/prefs/controls.js';
 import {addClockFonts} from './src/prefs/clockFonts.js';
 import {addModuleControls} from './src/prefs/moduleControls.js';
 import {addMediaControls} from './src/prefs/mediaControls.js';
-import {createPreview, createThemeGallery} from './src/prefs/preview.js';
+import {createPreview, createShapePicker, createThemeGallery} from './src/prefs/preview.js';
 import {addPresetControls} from './src/prefs/presetControls.js';
 import {writeSettings} from './src/shared/presets.js';
 import {ALIGNMENTS, ANIMATIONS, COLORS, CONTENT, MOTION, SIZE, SURFACE} from './src/shared/studio.js';
@@ -27,6 +27,7 @@ export default class NovaIslandPreferences extends ExtensionPreferences {
             spin(section, settings, key, title, subtitle));
 
         const appearance = page('Appearance', 'applications-graphics-symbolic');
+        createShapePicker(group(appearance, 'Island Shape'), settings, window);
         createPreview(group(appearance), settings, window);
         createThemeGallery(group(appearance, 'Theme', 'Pick a starting point. Any edit below becomes your Custom theme.'),
             settings, window);
@@ -34,12 +35,12 @@ export default class NovaIslandPreferences extends ExtensionPreferences {
         const glass = group(appearance, 'Glass surface', 'Opacity, corners, border, and shadow. Higher opacity keeps text readable on busy wallpapers.');
         spins(glass, SURFACE);
         groupColors(group(appearance, 'Palette', 'Accent marks focus, selection and primary actions. Text colors should keep clear contrast with the surface.'), settings, window);
-        const typography = group(appearance, 'Typography and spacing', 'Clock size and font apply to both the pill and the expanded clock. Spacing separates items inside each view.');
+        const typography = group(appearance, 'Typography and spacing', 'Clock size and font apply to both the compact and the expanded clock. Spacing separates items inside each view.');
         spins(typography, CONTENT);
         addClockFonts(typography, settings, window, this.path);
 
         const layout = page('Layout', 'view-grid-symbolic');
-        spins(group(layout, 'Dimensions', 'Logical pixels. The compact pill fits the available space in the centered panel.'), SIZE);
+        spins(group(layout, 'Dimensions', 'Logical pixels. Compact width and height are limited by the available panel space.'), SIZE);
         const position = group(layout, 'Preview position');
         spins(position, [
             ['top-offset', 'Panel gap', 'Distance below the top bar.'],
@@ -47,7 +48,7 @@ export default class NovaIslandPreferences extends ExtensionPreferences {
         ]);
         combo(position, settings, 'content-alignment', 'Content alignment', ALIGNMENTS, window);
         toggle(group(layout, 'Panel placement'), settings, 'floating-fallback', 'Floating fallback',
-            'Show a pill below the bar when the center slot is unavailable. GNOME’s clock stays visible.');
+            'Show the island below the bar when the center slot is unavailable. GNOME’s clock stays visible.');
 
         const animations = page('Motion', 'media-playback-start-symbolic');
         const motion = group(animations, 'Animation Studio', 'How the island opens, closes and fades its content. Reduced motion applies changes instantly.');

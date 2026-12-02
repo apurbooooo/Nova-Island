@@ -39,9 +39,9 @@ export function fallbackBounds(monitor, workArea, panel, settings, scale) {
     return {x, y, width, height};
 }
 
-export function previewBounds(workArea, panelBottom, anchorCenter, settings, scale) {
+export function previewBounds(workArea, panelBottom, anchorCenter, settings, scale, panelAnchored = false) {
     const margin = 8 * scale;
-    const top = Math.max(workArea.y, panelBottom);
+    const top = panelAnchored ? panelBottom : Math.max(workArea.y, panelBottom);
     const availableWidth = workArea.width - 2 * margin;
     const availableHeight = workArea.y + workArea.height - top - margin;
     if (availableWidth <= 0 || availableHeight <= 0)
@@ -56,7 +56,7 @@ export function previewBounds(workArea, panelBottom, anchorCenter, settings, sca
 
     return {
         x: Math.round(Math.min(maxX, Math.max(minX, preferredX))),
-        y: Math.round(top + gap),
+        y: top + gap,
         width,
         height,
     };

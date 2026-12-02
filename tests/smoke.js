@@ -10,6 +10,16 @@ import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import * as PanelMenu from 'resource:///org/gnome/shell/ui/panelMenu.js';
 import {sleep} from 'resource:///org/gnome/shell/ui/scripting.js';
 
+import {PILL_CLEARANCE} from '../src/shared/meniscus.js';
+
+async function surfaceSample(actor, insetY = 4) {
+    const [x, y] = actor.get_transformed_position();
+    const stream = Gio.MemoryOutputStream.new_resizable();
+    await new Shell.Screenshot().screenshot_area(Math.round(x) + 30, Math.round(y) + insetY, 32, 10, stream);
+    stream.close(null);
+    return GLib.base64_encode(stream.steal_as_bytes().get_data());
+}
+
 const UUID = 'nova-island@fromapurbo';
 const PINNED_CLASS = 'nova-island-pinned';
 const LEAVE_DELAY = 800;
@@ -370,27 +380,29 @@ export async function run() {
     settings.set_int('compact-height', 42);
     settings.set_int('top-offset', 20);
     settings.set_int('horizontal-offset', 38);
-    settings.set_int('glass-opacity', 79);
     await waitFor(() => island.width === 180, 'live width setting');
     assertCenteredInPanel(island);
     await waitFor(() => island.height === Main.panel.height - 4,
         'oversized compact height limited by the panel');
     assert(island.height < 42, 'The extension must not enlarge the panel to fit the pill');
-    assert(island.get_style().includes('0.79'), 'Glass opacity did not update live');
+    const opaque = await surfaceSample(island);
+    settings.set_int('glass-opacity', 79);
+    await sleep(100);
+    assert(await surfaceSample(island) !== opaque, 'Glass opacity did not update live');
     moveInside(pointer, island);
     await waitFor(() => preview.mapped && preview.width === expandedWidth, 'reduced-motion hover');
     assert(preview.get_transition('width') === null, 'Reduced motion must skip geometry animation');
     const [panelX, panelY] = Main.panel.get_transformed_position();
     assert(Math.abs(preview.x - Math.round(panelX + (Main.panel.width - expandedWidth) / 2 + 38)) <= 1,
         'Preview horizontal offset ignored');
-    // Meniscus: the body hangs from the panel line; top-offset only spaces the floating pill.
-    assert(preview.y === Math.round(panelY + Main.panel.height), 'Preview must hang from the panel line');
+    const pillClearance = PILL_CLEARANCE * St.ThemeContext.get_for_stage(global.stage).scale_factor;
+    assert(preview.y === panelY + Main.panel.height + pillClearance, 'Expanded Pill must float below the panel');
 
     const panelStyle = Main.panel.get_style();
     try {
         Main.panel.set_style('height: 56px;');
         await waitFor(() => island.height === 42, 'compact height after panel theme change');
-        await waitFor(() => preview.y === Math.round(panelY + Main.panel.height),
+        await waitFor(() => preview.y === panelY + Main.panel.height + pillClearance,
             'preview re-anchored after theme change');
         assertCenteredInPanel(island);
     } finally {
@@ -439,7 +451,7 @@ export async function run() {
         assert(after !== before, 'Re-enable should create a new actor');
         await waitFor(() => after.width === 180, 'persisted dimensions');
         assertCenteredInPanel(after);
-        assert(after.get_style().includes('0.79'), 'Glass opacity did not persist after re-enable');
+        assert(extension.stateObj.getSettings().get_int('glass-opacity') === 79, 'Glass opacity did not persist after re-enable');
     }
     await sleep(LEAVE_DELAY + 100);
     settings.set_int('compact-width', 181);
@@ -466,12 +478,25 @@ async function checkStudio(manager, settings) {
     const extension = manager.lookup(UUID);
     const {writeSettings} = await import(extension.dir.get_child('src/shared/presets.js').get_uri());
     const {THEMES} = await import(extension.dir.get_child('src/shared/studio.js').get_uri());
-    writeSettings(settings, [['theme', 'aurora'], ...Object.entries(THEMES.aurora[1]),
+    const beforeCompact = await surfaceSample(island);
+    island.emit('clicked', Clutter.BUTTON_PRIMARY);
+    await waitFor(() => preview.mapped, 'expanded surface before theme change');
+    const beforeExpanded = await surfaceSample(preview, 48);
+    island.emit('clicked', Clutter.BUTTON_PRIMARY);
+    await waitFor(() => !preview.mapped, 'compact surface before theme change');
+
+    const tokens = THEMES.aurora[1];
+    writeSettings(settings, [['theme', 'aurora'], ...Object.entries(tokens),
         ['clock-font-size', 17], ['content-alignment', 'end']]);
-    // The pill carries the theme inline; the expanded surface is drawn by the
-    // Meniscus layer from the same tokens, so the preview itself stays clear.
-    await waitFor(() => island.style.includes('20, 38, 50') && island.style.includes('0.55') &&
-        preview.style.includes('background-color: transparent'), 'theme propagation to both Shell surfaces');
+    await waitFor(() => [island, preview].every(actor => actor.style.includes(tokens['text-color'])),
+        'theme propagation to both Shell surfaces');
+    await sleep(100);
+    assert(await surfaceSample(island) !== beforeCompact, 'compact glass did not adopt the theme');
+    island.emit('clicked', Clutter.BUTTON_PRIMARY);
+    await waitFor(() => preview.mapped, 'expanded surface after theme change');
+    assert(await surfaceSample(preview, 48) !== beforeExpanded, 'expanded glass did not adopt the theme');
+    island.emit('clicked', Clutter.BUTTON_PRIMARY);
+    await waitFor(() => !preview.mapped, 'return to compact after theme change');
     const compact = island.get_child().get_children().find(child => child.has_style_class_name?.('nova-island-compact'));
     assert(compact.x_align === Clutter.ActorAlign.END && compact.get_last_child().style.includes('17px'),
         'Clock alignment or type size did not update live');

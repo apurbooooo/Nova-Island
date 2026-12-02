@@ -2,6 +2,15 @@
 <schemalist>
   <schema id="org.gnome.shell.extensions.nova-island"
           path="/org/gnome/shell/extensions/nova-island/">
+    <key name="island-shape" type="s">
+      <choices>
+        <choice value="pill"/>
+        <choice value="notch"/>
+      </choices>
+      <default>'pill'</default>
+      <summary>Island shape</summary>
+      <description>Use a floating capsule or a notch attached to the top panel.</description>
+    </key>
     <key name="compact-width" type="i">
       <range min="112" max="320"/>
       <default>194</default>

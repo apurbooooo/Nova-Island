@@ -7,8 +7,9 @@ import Gtk from 'gi://Gtk?version=4.0';
 
 import {clockFont} from '../shared/clockFonts.js';
 import {writeSettings} from '../shared/presets.js';
-import {CONTENT_TOP, contentAlpha, paintShape, shapeAt} from '../shared/meniscus.js';
-import {MODULES, MODULE_ICONS, activeTheme, meniscusPaint, readAppearance, readSetting, rgba, surfaceStyle, THEMES,
+import {CONTENT_TOP, IslandShape, PILL_CLEARANCE, compactContentAlpha, contentAlpha, paintShape, shapeAt} from '../shared/meniscus.js';
+import {ISLAND_SHAPES, MODULES, MODULE_ICONS, activeTheme, meniscusPaint, readAppearance, readIslandShape,
+    readSetting, rgba, surfaceStyle, THEMES,
     THEME_TOKENS} from '../shared/studio.js';
 import {ACCENT_TINT, ICON, INK_ON_LIGHT, RADIUS, STUDIO, TYPE, fillCss, inkCss, inkOn,
     strokeCss} from '../shared/tokens.js';
@@ -50,6 +51,9 @@ const STUDIO_CSS = `
     .nova-theme-card { padding: 0; border-radius: ${RADIUS.card}px; background: transparent; box-shadow: none; }
     .nova-theme-card > box { padding: 10px; border-radius: ${RADIUS.card}px; background-color: ${fill('subtle')};
         box-shadow: inset 0 0 0 1px ${stroke('subtle')}; }
+    .nova-shape-card:checked > box { box-shadow: inset 0 0 0 2px ${ink('strong')};
+        background-color: ${fill('control')}; }
+    .nova-shape-card:checked .nova-theme-name { color: ${ink('strong')}; }
     .nova-theme-card:hover > box { background-color: ${fill('control')}; }
     .nova-theme-name { font-weight: 700; font-size: ${TYPE.body.size}px; }
     .nova-theme-check { color: ${INK_ON_LIGHT}; padding: 3px; border-radius: ${RADIUS.pill}px; min-width: 18px; min-height: 18px; }
@@ -78,12 +82,7 @@ const PANEL_HEIGHT = 32;
 const enabledDockModules = settings => MODULES.map(([id]) => id).filter(id => id !== 'media' &&
     readSetting(settings, `${id}-enabled`, id === 'clock') && readSetting(settings, `${id}-expanded`, true));
 
-// Studio preview of the compact pill and the expanded Clock module.
-//
-// This is a GTK approximation built from the same tokens and metrics as the
-// Shell (surfacePaint(), stylesheet.css type and spacing). It is not a
-// rendering of the Shell widgets: theme scale, panel height, wallpaper, and
-// font hinting are GNOME Shell's, so the stage says so.
+// Studio preview of the selected silhouette with sample Clock content.
 export function createPreview(section, settings, window) {
     window.add_css_class('nova-studio');
     const stage = new Gtk.Box({orientation: Gtk.Orientation.VERTICAL, spacing: 12});
@@ -113,7 +112,7 @@ export function createPreview(section, settings, window) {
     overlay.set_measure_overlay(desktop, true);
     const panel = new Gtk.Box({hexpand: true, valign: Gtk.Align.START});
     panel.add_css_class('nova-sample-panel');
-    const compact = new Gtk.Box({halign: Gtk.Align.CENTER, valign: Gtk.Align.CENTER, hexpand: true});
+    const compact = new Gtk.Box({halign: Gtk.Align.CENTER, valign: Gtk.Align.START});
     compact.add_css_class('nova-sample-compact');
     const compactContent = new Gtk.Box({hexpand: true, valign: Gtk.Align.CENTER});
     const dot = new Gtk.Box({valign: Gtk.Align.CENTER});
@@ -123,8 +122,8 @@ export function createPreview(section, settings, window) {
     compactContent.append(dot);
     compactContent.append(compactTime);
     compact.append(compactContent);
-    panel.append(compact);
     desktop.append(panel);
+    overlay.add_overlay(compact);
 
     const expanded = new Gtk.Box({orientation: Gtk.Orientation.VERTICAL, halign: Gtk.Align.CENTER});
     expanded.add_css_class('nova-sample-expanded');
@@ -202,6 +201,7 @@ export function createPreview(section, settings, window) {
     // Meniscus progress: 0 compact, 1 expanded (shared/meniscus.js).
     let tokensNow = null;
     let scaleNow = 1;
+    let mode = readIslandShape(settings);
     let progress = 1;
     let collapsing = null;
     let tick = 0;
@@ -224,19 +224,25 @@ export function createPreview(section, settings, window) {
         cr.setSourceRGB(0, 0, 0);
         cr.rectangle(0, 0, width, bar.y + bar.height);
         cr.fill();
-        const shape = shapeAt({neckLeft: pill.x, neckRight: pill.x + pill.width, top: pill.y + pill.height,
-            line: bar.y + bar.height, bodyLeft: body.x, bodyRight: body.x + body.width,
-            bodyBottom: body.y + body.height, radius: tokensNow['border-radius'] * scaleNow, scale: scaleNow},
-        progress);
+        const shape = shapeAt({mode, compact: pill, expanded: body,
+            radius: tokensNow['border-radius'] * scaleNow, scale: scaleNow}, progress);
         paintShape(cr, shape, meniscusPaint(tokensNow));
         cr.$dispose();
     });
     const refresh = () => {
         const alpha = collapsing ? Math.max(0, 1 - 3 * (1 - progress / collapsing)) : contentAlpha(progress);
-        expanded.opacity = progress === 0 ? 0 : alpha;
+        expanded.opacity = alpha;
+        compact.opacity = compactContentAlpha(progress);
         canvas.queue_draw();
     };
-    // Same durations, speed and reduced-motion rules as the Shell engine.
+    const desktopSettings = Gtk.Settings.get_default();
+    const accessibilitySchema = Gio.SettingsSchemaSource.get_default()?.lookup('org.gnome.desktop.a11y.interface', true);
+    const accessibility = accessibilitySchema?.has_key('reduced-motion')
+        ? new Gio.Settings({settings_schema: accessibilitySchema}) : null;
+    const reduceMotion = () => readSetting(settings, 'reduce-motion', false) ||
+        !desktopSettings.gtk_enable_animations || accessibility?.get_string('reduced-motion') === 'reduce';
+
+    // The preview uses the Shell timings and settles immediately with reduced motion.
     const animateTo = (to, done) => {
         if (tick)
             canvas.remove_tick_callback(tick);
@@ -245,10 +251,8 @@ export function createPreview(section, settings, window) {
         const speed = Math.max(1, readSetting(settings, 'animation-speed', 100));
         const total = readSetting(settings, to ? 'expand-duration' : 'collapse-duration', to ? 280 : 180) * 100 / speed;
         const duration = total * Math.abs(to - from);
-        const still = readSetting(settings, 'reduce-motion', false) ||
-            !Gtk.Settings.get_default().gtk_enable_animations;
         collapsing = to < from ? from : null;
-        if (still || duration <= 0) {
+        if (reduceMotion() || duration <= 0) {
             progress = to;
             collapsing = null;
             refresh();
@@ -272,8 +276,26 @@ export function createPreview(section, settings, window) {
         });
     };
     const modeTarget = () => expandedMode.active ? 1 : 0;
-    expandedMode.connect('toggled', () => animateTo(modeTarget()));
     let replaySource = 0;
+    const stopReplay = () => {
+        if (replaySource)
+            GLib.Source.remove(replaySource);
+        replaySource = 0;
+    };
+    expandedMode.connect('toggled', () => {
+        stopReplay();
+        animateTo(modeTarget());
+    });
+    const settleReducedMotion = () => {
+        if (reduceMotion()) {
+            stopReplay();
+            animateTo(modeTarget());
+        }
+    };
+    watch(settings, window, 'changed::reduce-motion', settleReducedMotion);
+    watch(desktopSettings, window, 'notify::gtk-enable-animations', settleReducedMotion);
+    if (accessibility)
+        watch(accessibility, window, 'changed::reduced-motion', settleReducedMotion);
     const pause = (ms, next) => {
         replaySource = GLib.timeout_add(GLib.PRIORITY_DEFAULT, ms, () => {
             replaySource = 0;
@@ -282,17 +304,20 @@ export function createPreview(section, settings, window) {
         });
     };
     replay.connect('clicked', () => {
-        if (replaySource)
-            GLib.Source.remove(replaySource);
-        replaySource = 0;
+        stopReplay();
+        if (reduceMotion()) {
+            animateTo(modeTarget());
+            return;
+        }
         progress = 0;
         refresh();
         animateTo(1, () => pause(700, () => animateTo(0, () => pause(400, () => animateTo(modeTarget())))));
     });
     window.connect('close-request', () => {
-        if (replaySource)
-            GLib.Source.remove(replaySource);
-        replaySource = 0;
+        stopReplay();
+        if (tick)
+            canvas.remove_tick_callback(tick);
+        tick = 0;
         return false;
     });
 
@@ -348,9 +373,12 @@ export function createPreview(section, settings, window) {
             ? `Custom colours · saved theme “${THEMES[stored][0]}” no longer matches its colours`
             : `${THEMES[active]?.[0] ?? 'Custom'} theme · Clock module`;
         size.label = `${layout['expanded-width']} × ${layout['expanded-height']} · ${Math.round(scale * 100)}%`;
-        const pillHeight = Math.min(layout['compact-height'], PANEL_HEIGHT - 4);
-        // Radius, border, and shadow scale with the stage so proportions hold.
-        const scaled = {...t, 'border-radius': s(t['border-radius']), 'shadow-blur': s(t['shadow-blur'])};
+        mode = readIslandShape(settings);
+        const notch = mode === IslandShape.NOTCH;
+        const pillHeight = s(Math.min(layout['compact-height'], PANEL_HEIGHT - 4));
+        compact.set_size_request(s(layout['compact-width']), pillHeight);
+        compact.margin_top = notch ? s(PANEL_HEIGHT) : Math.floor((s(PANEL_HEIGHT) - pillHeight) / 2);
+        expanded.margin_top = notch ? 0 : s(PILL_CLEARANCE);
         tokensNow = t;
         scaleNow = scale;
         const family = clockFont(settings.get_string('clock-font'));
@@ -371,10 +399,8 @@ export function createPreview(section, settings, window) {
         }).join('\n');
         provider.load_from_string(`${STUDIO_CSS}
             .nova-sample-panel { min-height: ${s(PANEL_HEIGHT)}px; }
-            .nova-sample-compact { ${surfaceStyle(scaled, true, 'gtk')} padding: 0 ${s(14)}px;
-                border-radius: ${s(t['border-radius'])}px ${s(t['border-radius'])}px 0 0; border-bottom-width: 0;
-                min-width: ${s(layout['compact-width']) - 2 * s(14)}px;
-                min-height: ${Math.max(0, s(pillHeight) - 2 * t['border-thickness'])}px; }
+            .nova-sample-compact { color: ${t['text-color']}; padding: 0 ${s(14)}px; }
+            .nova-sample-expanded { color: ${t['text-color']}; }
             .nova-sample-dot { min-width: ${s(7)}px; min-height: ${s(7)}px; border-radius: ${RADIUS.pill}px;
                 background-color: ${t['accent-color']}; box-shadow: 0 0 ${s(6)}px ${t['accent-color']}; }
             .nova-sample-compact-time { ${fontFamily} font-size: ${s(t['clock-font-size'])}px; font-weight: 600;
@@ -403,6 +429,66 @@ export function createPreview(section, settings, window) {
     });
     update();
     refresh();
+}
+
+export function createShapePicker(section, settings, window) {
+    if (!settings.settings_schema.has_key('island-shape'))
+        return;
+
+    const row = new Gtk.Box({spacing: 12, homogeneous: true});
+    const buttons = new Map();
+    let group = null;
+    for (const [mode, name, description] of ISLAND_SHAPES) {
+        const preview = new Gtk.DrawingArea({content_height: 48});
+        preview.set_draw_func((_area, cr, width) => {
+            const panel = 16;
+            cr.setSourceRGB(0.16, 0.20, 0.24);
+            cr.paint();
+            cr.setSourceRGB(0.02, 0.03, 0.04);
+            cr.rectangle(0, 0, width, panel);
+            cr.fill();
+            const notch = mode === IslandShape.NOTCH;
+            const compact = {x: (width - 76) / 2, y: notch ? panel : 1, width: 76, height: notch ? 22 : 14};
+            const paint = meniscusPaint(readAppearance(settings), buttons.get(mode).active ? 'focus' : null);
+            paintShape(cr, shapeAt({mode, compact, expanded: compact, radius: 16, scale: 0.8}, 0), paint);
+            cr.$dispose();
+        });
+        const content = new Gtk.Box({orientation: Gtk.Orientation.VERTICAL, spacing: 6});
+        const header = new Gtk.Box({spacing: 6});
+        const label = new Gtk.Label({label: name, xalign: 0, hexpand: true});
+        label.add_css_class('nova-theme-name');
+        const check = new Gtk.Image({icon_name: 'object-select-symbolic', pixel_size: 14, opacity: 0});
+        header.append(label);
+        header.append(check);
+        const detail = new Gtk.Label({label: description, xalign: 0, wrap: true,
+            valign: Gtk.Align.START, vexpand: true});
+        detail.add_css_class('nova-stage-caption');
+        content.append(preview);
+        content.append(header);
+        content.append(detail);
+        const button = new Gtk.ToggleButton({child: content, group});
+        group ??= button;
+        button.add_css_class('nova-theme-card');
+        button.add_css_class('nova-shape-card');
+        button.update_property([Gtk.AccessibleProperty.LABEL, Gtk.AccessibleProperty.DESCRIPTION], [name, description]);
+        button.connect('clicked', () => {
+            settings.set_string('island-shape', mode);
+            button.active = true;
+        });
+        button.connect('toggled', () => {
+            check.opacity = Number(button.active);
+            preview.queue_draw();
+        });
+        watch(settings, window, 'changed', () => preview.queue_draw());
+        buttons.set(mode, button);
+        row.append(button);
+    }
+    const sync = () => {
+        buttons.get(readIslandShape(settings)).active = true;
+    };
+    watch(settings, window, 'changed::island-shape', sync);
+    sync();
+    section.add(new Adw.Bin({child: row}));
 }
 
 // Visual theme picker. Selecting a built-in theme writes all of its tokens.

@@ -7,7 +7,7 @@ import GLib from 'gi://GLib';
 import Gtk from 'gi://Gtk?version=4.0';
 import System from 'system';
 
-import {createPreview, createThemeGallery} from '../src/prefs/preview.js';
+import {createPreview, createShapePicker, createThemeGallery} from '../src/prefs/preview.js';
 import {DEFAULT_THEME, THEMES} from '../src/shared/studio.js';
 
 Adw.init();
@@ -52,9 +52,12 @@ app.connect('activate', async () => {
         const page = new Adw.PreferencesPage({title: 'Appearance'});
         const group = new Adw.PreferencesGroup();
         const gallery = new Adw.PreferencesGroup({title: 'Theme'});
+        const shapeGroup = new Adw.PreferencesGroup({title: 'Island Shape'});
+        page.add(shapeGroup);
         page.add(group);
         page.add(gallery);
         window.add(page);
+        createShapePicker(shapeGroup, settings, window);
         createPreview(group, settings, window);
         createThemeGallery(gallery, settings, window);
         window.present();
@@ -93,6 +96,48 @@ app.connect('activate', async () => {
             save(stage, `studio-motion-${ms}`);
         }
         await wait(1600);
+
+        const card = name => descendants(shapeGroup).find(widget => widget.has_css_class('nova-shape-card') &&
+            descendants(widget).some(child => child instanceof Gtk.Label && child.label === name));
+        const pill = card('Pill');
+        const notch = card('Notch');
+        assert(pill?.active && !notch?.active, 'Pill should be the default selection');
+        settings.set_boolean('reduce-motion', true);
+        settings.set_string('surface-color', '#223344');
+        notch.emit('clicked');
+        assert(notch.active && !pill.active && settings.get_string('island-shape') === 'notch' &&
+            settings.get_string('surface-color') === '#223344', 'Notch picker did not persist the shape independently');
+        Gio.Settings.sync();
+        const persisted = Gio.Subprocess.new(['gsettings', 'get', schema.get_id(), 'island-shape'],
+            Gio.SubprocessFlags.STDOUT_PIPE);
+        const [, saved] = persisted.communicate_utf8(null, null);
+        assert(persisted.get_successful() && saved.trim() === "'notch'", 'A new process could not read the selection');
+        await wait(150);
+        save(stage, 'studio-notch-expanded');
+        toggle.active = true;
+        const sample = descendants(stage).find(widget => widget.has_css_class('nova-sample-expanded'));
+        assert(sample.opacity === 0, 'Reduced-motion Studio collapse was animated');
+        await wait(150);
+        save(stage, 'studio-notch-compact');
+        save(window, 'studio-shape-picker');
+        const bounds = cssClass => {
+            const widget = descendants(stage).find(child => child.has_css_class(cssClass));
+            const [ok, rect] = widget.compute_bounds(stage);
+            assert(ok, `missing Studio bounds for ${cssClass}`);
+            return rect;
+        };
+        const bar = bounds('nova-sample-panel');
+        assert(bounds('nova-sample-compact').get_y() === bar.get_y() + bar.get_height(),
+            'Studio Notch must start at the panel boundary');
+        settings.set_string('island-shape', 'pill');
+        assert(pill.active && !notch.active, 'Picker did not follow the external settings write');
+        await wait(150);
+        const capsule = bounds('nova-sample-compact');
+        assert(capsule.get_y() > bar.get_y() && capsule.get_y() + capsule.get_height() < bar.get_y() + bar.get_height(),
+            'Studio Pill must fit inside the panel');
+        settings.reset('surface-color');
+        settings.reset('reduce-motion');
+        print('PASS Studio live shape picker, cross-process setting persistence and reduced motion');
 
         // An older saved theme name whose colours are no longer in effect must
         // not be presented as that theme, and nothing is rewritten.

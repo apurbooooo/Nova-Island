@@ -1,4 +1,4 @@
-import {readAppearance, readSetting} from '../shared/studio.js';
+import {readAppearance, readIslandShape, readSetting} from '../shared/studio.js';
 
 export class SettingsManager {
     #settings;
@@ -21,6 +21,10 @@ export class SettingsManager {
 
     get appearance() {
         return readAppearance(this.#settings);
+    }
+
+    get islandShape() {
+        return readIslandShape(this.#settings);
     }
 
     get motion() {

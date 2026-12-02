@@ -1,11 +1,9 @@
 import Clutter from 'gi://Clutter';
 import St from 'gi://St';
 
-import {TIMING, extent, hexToChannels, mixChannels, paintShape, shapeAt} from '../shared/meniscus.js';
+import {IslandShape, PAINT_MARGIN, TIMING, extent, hexToChannels, mixChannels, paintShape, shapeAt} from '../shared/meniscus.js';
 
 import {blendArtwork} from './mediaGlass.js';
-
-const MARGIN = 24;
 
 // The island's one continuous surface: a non-reactive drawing under the
 // preview content, so panel controls beside the pill (the calendar shortcut)
@@ -13,6 +11,8 @@ const MARGIN = 24;
 // motion repaints it and never relayouts.
 export class MeniscusLayer {
     #area;
+    #compactArea;
+    #paintCompact = false;
     #geometry = null;
     #box = null;
     #progress = 0;
@@ -24,12 +24,21 @@ export class MeniscusLayer {
     #artwork = null;
     #target = null;
 
-    constructor(parent, sibling) {
+    constructor(parent, sibling, compactHost) {
         this.#area = new St.DrawingArea({name: 'nova-meniscus', reactive: false, visible: false});
         parent.insert_child_below(this.#area, sibling);
         this.#area.connect('repaint', area => this.#repaint(area));
+        // The native panel's stacking puts it below the floating layer. Draw
+        // the resting pill inside its host so the clock sits above the glass.
+        this.#compactArea = new St.DrawingArea({name: 'nova-pill-glass', reactive: false,
+            x_expand: true, y_expand: true});
+        compactHost.insert_child_at_index(this.#compactArea, 0);
+        this.#compactArea.connect('repaint', area => this.#repaintCompact(area));
         // Read-only, for the Shell motion tests.
-        Object.defineProperty(this.#area, 'novaProgress', {get: () => this.#progress});
+        Object.defineProperties(this.#area, {
+            novaProgress: {get: () => this.#progress},
+            novaShape: {get: () => this.shape},
+        });
     }
 
     get actor() {
@@ -40,33 +49,31 @@ export class MeniscusLayer {
         return this.#progress;
     }
 
-    // The silhouette's current floor in stage pixels (content is clipped to it).
-    get bottom() {
-        return this.#geometry ? shapeAt(this.#geometry, this.#progress).bottom : 0;
-    }
-
-    get animating() {
-        return Boolean(this.#timeline);
+    get shape() {
+        return this.#geometry ? shapeAt(this.#geometry, this.#progress) : null;
     }
 
     // Compact neck and panel line plus the settled body (stage pixels).
     setGeometry(geometry) {
-        if (this.#geometry && Object.keys(geometry).every(key => geometry[key] === this.#geometry[key]))
+        const previous = this.#geometry;
+        const sameBox = (first, second) => first.x === second.x && first.y === second.y &&
+            first.width === second.width && first.height === second.height;
+        if (previous && geometry.mode === previous.mode && geometry.radius === previous.radius &&
+            geometry.scale === previous.scale && sameBox(geometry.compact, previous.compact) &&
+            sameBox(geometry.expanded, previous.expanded))
             return;
         this.#geometry = geometry;
+        this.#compactArea.set_size(geometry.compact.width, geometry.compact.height);
         this.#fit();
-        this.#area.queue_repaint();
+        this.#queueRepaint();
     }
 
-    // At rest the surface ends exactly at the panel line, so the compact
-    // island cannot cover a pixel of the windows below (shadow included).
-    // It takes the full extent only while open or moving; sized per state,
-    // never per frame.
+    // Allocate the full extent only while open or moving.
     #fit() {
         if (!this.#geometry)
             return;
         const resting = this.#progress === 0 && !this.#timeline;
-        const box = extent(this.#geometry, MARGIN * this.#geometry.scale, resting);
+        const box = extent(this.#geometry, PAINT_MARGIN * this.#geometry.scale, resting);
         if (this.#box && ['x1', 'y1', 'x2', 'y2'].every(key => box[key] === this.#box[key]))
             return;
         this.#box = box;
@@ -77,7 +84,7 @@ export class MeniscusLayer {
     setPaint(paint) {
         this.#paint = {...paint, accent: this.#accent ?? paint.accent};
         this.#accent ??= paint.accent;
-        this.#area.queue_repaint();
+        this.#queueRepaint();
     }
 
     // One clock for the artwork, its edge reflection and the media controls.
@@ -98,7 +105,7 @@ export class MeniscusLayer {
             this.#mediaColor = mixChannels(fromMedia, toMedia, t);
             this.#artwork = blendArtwork(fromArt, artwork, t);
             paintControls('#' + this.#mediaColor.map(c => Math.round(c * 255).toString(16).padStart(2, '0')).join(''));
-            this.#area.queue_repaint();
+            this.#queueRepaint();
         };
         if (!animate || !this.#area.mapped) {
             frame(1);
@@ -118,7 +125,7 @@ export class MeniscusLayer {
         this.stop();
         this.#progress = value;
         this.#fit();
-        this.#area.queue_repaint();
+        this.#queueRepaint();
     }
 
     // Moves progress linearly in time from where it is now, so a reversal
@@ -130,7 +137,7 @@ export class MeniscusLayer {
             this.#progress = target;
             this.#fit();
             onFrame?.(target);
-            this.#area.queue_repaint();
+            this.#queueRepaint();
             onDone?.();
             return;
         }
@@ -145,7 +152,7 @@ export class MeniscusLayer {
             const t = Math.min(1, (elapsed - first) / duration);
             this.#progress = from + (target - from) * t;
             onFrame?.(this.#progress);
-            this.#area.queue_repaint();
+            this.#queueRepaint();
             if (t < 1 || finished)
                 return;
             finished = true;
@@ -163,7 +170,7 @@ export class MeniscusLayer {
             this.#progress = target;
             this.#fit();
             onFrame?.(target);
-            this.#area.queue_repaint();
+            this.#queueRepaint();
             onDone?.();
         });
         // Stopped early (interrupted): progress stays where the shape is.
@@ -192,10 +199,31 @@ export class MeniscusLayer {
         this.stop();
         this.#accentTimeline?.stop();
         this.#area.destroy();
+        this.#compactArea.destroy();
+    }
+
+    #queueRepaint() {
+        const compact = this.#geometry?.mode === IslandShape.PILL && this.#progress === 0;
+        if (compact || this.#paintCompact !== compact)
+            this.#compactArea.queue_repaint();
+        this.#paintCompact = compact;
+        this.#area.queue_repaint();
+    }
+
+    #repaintCompact(area) {
+        if (!this.#paintCompact || !this.#paint)
+            return;
+        const [width, height] = area.get_surface_size();
+        const compact = {x: 0, y: 0, width, height};
+        const {scale, radius} = this.#geometry;
+        const cr = area.get_context();
+        paintShape(cr, shapeAt({mode: IslandShape.PILL, compact, expanded: compact, scale, radius}, 0),
+            {...this.#paint, accent: this.#accent});
+        cr.$dispose();
     }
 
     #repaint(area) {
-        if (!this.#geometry || !this.#paint)
+        if (!this.#geometry || !this.#paint || this.#paintCompact)
             return;
         const cr = area.get_context();
         cr.translate(-this.#box.x1, -this.#box.y1);

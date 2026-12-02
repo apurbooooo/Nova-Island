@@ -1,13 +1,4 @@
-// Meniscus: NOVA Island's silhouette.
-//
-// The pill's top edge stays on the panel. Beneath the panel line a short lip
-// flares out of the pill; as the island opens, two shoulders spread from that
-// lip and the body hangs from them as one continuous surface. One number,
-// progress `u` (0 = compact, 1 = settled), describes every in-between shape,
-// so an interrupted animation reverses from wherever the shape is.
-//
-// Process-independent: the Shell layer (St.DrawingArea) and the Customization
-// Studio (Gtk.DrawingArea) both trace and paint with these functions.
+// Shared Cairo geometry and material for the Shell and Customization Studio.
 import Cairo from 'cairo';
 
 // Approved choreography (Astra "Meniscus" motion boards), in milliseconds at
@@ -22,13 +13,10 @@ export const TIMING = Object.freeze({
     digit: 140,     // a changing clock digit rolls in
 });
 
-// Logical pixels; multiply by the display scale.
-export const SHOULDER = 52;  // panel line to the silhouette's full width
-export const BULGE = 16;     // the silhouette's sides swell past the content box
-export const CONTENT_TOP = 28;  // content starts here: the shoulders clear it by then
-export const FLARE = 4;      // concave fillet where the pill meets the panel line (width)
-export const RISE = 10;      // ...and how far it climbs the pill's sides
-export const LIP = 5;        // compact foot along the panel line, beyond the fillets
+export const IslandShape = Object.freeze({PILL: 'pill', NOTCH: 'notch'});
+export const CONTENT_TOP = 28;
+export const PILL_CLEARANCE = 4;
+export const PAINT_MARGIN = 40;
 
 const KAPPA = 0.5523;  // cubic Bézier approximation of a quarter circle
 const clamp01 = value => Math.max(0, Math.min(1, value));
@@ -50,130 +38,125 @@ export function contentAlpha(u) {
     return clamp01((u - 0.42) / (TIMING.readable / TIMING.settle - 0.42));
 }
 
-// `g` (stage or widget coordinates):
-//   neckLeft, neckRight  the pill's horizontal extent
-//   top                  the pill's bottom edge (the lip covers anything between)
-//   line                 the panel's bottom edge; flare 0 when floating
-//   bodyLeft, bodyRight, bodyBottom, radius   the settled expanded surface
-//   scale                display scale factor
+// The compact and expanded boxes use the same coordinates as the painter.
+// For Notch, both boxes start at the bottom of the panel. Only width and
+// depth change during motion. For Pill, depth also moves the top into place.
 export function shapeAt(g, u) {
     const {spread, depth} = phase(u);
-    const s = g.scale ?? 1;
-    const flare = g.flare ?? FLARE * s;
-    // Narrow (clear of the calendar button) but tall, so it reads at any scale.
-    const rise = flare ? RISE * s : 0;
-    const lip = LIP * s;
-    const innerLeft = g.neckLeft - flare;
-    const innerRight = g.neckRight + flare;
-    // Compact: the pill flares into the panel line and stops there, so the
-    // compact island never paints over windows below the panel.
-    const lerp = (a, b) => a + (b - a) * spread;
-    const bulge = BULGE * s;
-    const left = Math.min(innerLeft - lip, lerp(innerLeft - lip, g.bodyLeft - bulge));
-    const right = Math.max(innerRight + lip, lerp(innerRight + lip, g.bodyRight + bulge));
-    const bottom = Math.max(g.line, g.line + (g.bodyBottom - g.line) * depth);
-    const shoulder = Math.min(bottom - g.line, lip + (SHOULDER * s - lip) * spread);
-    // The floor rounds like a drop: at least a fifth of the body's height.
-    const floorRadius = Math.max(g.radius, 0.22 * (g.bodyBottom - g.line));
-    const radius = Math.max(0, Math.min(floorRadius * spread, bottom - g.line - shoulder,
-        (right - left) / 2 - lip));
-    return {neckLeft: g.neckLeft, neckRight: g.neckRight, top: Math.min(g.top, g.line - rise),
-        line: g.line, flare, rise, innerLeft, innerRight, left, right, bottom, shoulder, radius, spread, depth, scale: s};
+    const {compact, expanded, mode, scale = 1} = g;
+    const notch = mode === IslandShape.NOTCH;
+    const lerp = (a, b, amount) => a + (b - a) * amount;
+    const edge = notch ? 6 * scale * spread : 0;
+    const left = lerp(compact.x, expanded.x, spread) - edge;
+    const right = lerp(compact.x + compact.width, expanded.x + expanded.width, spread) + edge;
+    // Clear the panel before the pill spreads far enough to reach its neighbors.
+    const top = notch ? compact.y : lerp(compact.y, expanded.y, easeInOutCubic(clamp01(u / 0.25)));
+    const height = lerp(compact.height, expanded.height, depth);
+    const bottom = top + height;
+    const shoulder = notch ? Math.min(height * 0.36, lerp(8, 16, spread) * scale) : 0;
+    const flare = notch ? Math.min((right - left) / 8, shoulder * 1.15) : 0;
+    const desiredRadius = notch ? Math.max(g.radius, 0.18 * height) : lerp(compact.height / 2,
+        Math.max(g.radius, 0.18 * height), depth);
+    const radius = Math.min(desiredRadius, height / 2, (right - left) / 2 - flare);
+    return {mode, left, right, top, bottom, radius, shoulder, flare, spread, depth, scale};
 }
 
-// Extent the shape can reach, for sizing the drawing surface once per state.
-// `compactOnly` is the resting box: it ends at the panel line.
 export function extent(g, margin, compactOnly = false) {
     const compact = shapeAt(g, 0);
-    if (compactOnly) {
-        return {x1: Math.floor(compact.left - margin), y1: Math.floor(compact.top),
-            x2: Math.ceil(compact.right + margin), y2: Math.floor(g.line)};
-    }
-    const settled = shapeAt(g, 1);
+    const settled = compactOnly ? compact : shapeAt(g, 1);
     return {
         x1: Math.floor(Math.min(compact.left, settled.left) - margin),
-        y1: Math.floor(compact.top),
+        y1: Math.floor(Math.min(compact.top, settled.top) - (compactOnly ? 0 : margin)),
         x2: Math.ceil(Math.max(compact.right, settled.right) + margin),
-        y2: Math.ceil(Math.max(compact.bottom, settled.bottom) + margin),
+        y2: Math.ceil(compactOnly ? compact.bottom : Math.max(compact.bottom, settled.bottom) + margin),
     };
 }
 
-// The outline, clockwise from the pill's bottom-right. With `open`, the
-// segment hidden inside the pill (the neck's top) is left out for stroking.
-export function trace(cr, shape, open = false) {
-    const {neckLeft, neckRight, top, line, flare, rise, innerLeft, innerRight, left, right, bottom, shoulder,
-        radius} = shape;
+// Both outlines share rounded lower corners. The notch starts at the panel
+// seam, then turns inward toward each vertical wall. For strokes the seam
+// stays open so it reads as part of the panel.
+function rightShoulder(cr, shape) {
+    const {mode, top, right, radius, shoulder, flare} = shape;
     const k = KAPPA;
-    cr.moveTo(neckRight, top);
-    cr.lineTo(neckRight, line - rise);
-    // Concave fillet into the panel line, then the convex right shoulder.
-    cr.curveTo(neckRight, line - rise * (1 - k), innerRight - flare * k, line, innerRight, line);
-    const wR = right - innerRight;
-    cr.curveTo(innerRight + wR * k, line, right, line + shoulder * (1 - k), right, line + shoulder);
+    if (mode === IslandShape.NOTCH) {
+        cr.moveTo(right, top);
+        cr.curveTo(right - flare * k, top, right - flare, top + shoulder * (1 - k),
+            right - flare, top + shoulder);
+    } else {
+        cr.moveTo(right - radius, top);
+        cr.curveTo(right - radius * (1 - k), top, right, top + radius * (1 - k), right, top + radius);
+    }
+}
+
+export function trace(cr, shape, open = false) {
+    const {mode, top, bottom, radius, shoulder, flare} = shape;
+    const notch = mode === IslandShape.NOTCH;
+    const left = shape.left + flare;
+    const right = shape.right - flare;
+    const k = KAPPA;
+    rightShoulder(cr, shape);
     cr.lineTo(right, bottom - radius);
     cr.curveTo(right, bottom - radius * (1 - k), right - radius * (1 - k), bottom, right - radius, bottom);
     cr.lineTo(left + radius, bottom);
     cr.curveTo(left + radius * (1 - k), bottom, left, bottom - radius * (1 - k), left, bottom - radius);
-    cr.lineTo(left, line + shoulder);
-    const wL = innerLeft - left;
-    cr.curveTo(left, line + shoulder * (1 - k), innerLeft - wL * k, line, innerLeft, line);
-    cr.curveTo(innerLeft + flare * k, line, neckLeft, line - rise * (1 - k), neckLeft, line - rise);
-    cr.lineTo(neckLeft, top);
-    if (!open)
+    if (notch) {
+        cr.lineTo(left, top + shoulder);
+        cr.curveTo(left, top + shoulder * (1 - k), shape.left + flare * k, top, shape.left, top);
+    } else {
+        cr.lineTo(left, top + radius);
+        cr.curveTo(left, top + radius * (1 - k), left + radius * (1 - k), top, left + radius, top);
+    }
+    if (!notch || !open)
         cr.closePath();
 }
 
-function traceFillets(cr, shape) {
-    const {neckLeft, neckRight, top, line, flare, rise, innerLeft, innerRight} = shape;
-    const k = KAPPA;
-    cr.moveTo(neckRight, top);
-    cr.lineTo(neckRight, line - rise);
-    cr.curveTo(neckRight, line - rise * (1 - k), innerRight - flare * k, line, innerRight, line);
-    cr.moveTo(neckLeft, top);
-    cr.lineTo(neckLeft, line - rise);
-    cr.curveTo(neckLeft, line - rise * (1 - k), innerLeft + flare * k, line, innerLeft, line);
-}
-
-// The right shoulder alone, where the cyan reflection catches.
-function traceShoulder(cr, shape) {
-    const {line, innerRight, right, shoulder, bottom, radius} = shape;
-    const k = KAPPA;
-    const wR = right - innerRight;
-    cr.moveTo(innerRight, line);
-    cr.curveTo(innerRight + wR * k, line, right, line + shoulder * (1 - k), right, line + shoulder);
-    cr.lineTo(right, line + shoulder + Math.max(0, Math.min(shoulder, bottom - radius - line - shoulder)) * 0.6);
+export function compactContentAlpha(u) {
+    return 1 - clamp01(u / 0.24);
 }
 
 // Paints one frame. `paint` colours are [r, g, b] in 0..1:
-//   top, bottom: fill gradient stops (top matches the pill's lower edge)
+//   top, bottom: fill gradient stops
 //   alpha: glass opacity; edge, edgeAlpha: hairline; accent: reflection;
 //   ambient: the cool second light on the left shoulder; shadow: 0..1
 export function paintShape(cr, shape, paint) {
     const s = shape.scale;
     const height = Math.max(1, shape.bottom - shape.top);
     const width = shape.right - shape.left;
+    const notch = shape.mode === IslandShape.NOTCH;
+    // Keep the seam flush and confine the resting shadow and edge to the
+    // compact box. The Shell reserves precisely that depth for Notch.
+    cr.save();
+    const margin = PAINT_MARGIN * s;
+    if (notch || shape.spread === 0) {
+        const bottom = shape.bottom + (shape.spread > 0 ? margin : 0);
+        cr.rectangle(shape.left - margin, shape.top, width + 2 * margin, bottom - shape.top);
+        cr.clip();
+    }
     cr.setLineJoin(Cairo.LineJoin.ROUND);
     cr.setLineCap(Cairo.LineCap.ROUND);
 
-    // Soft drop shadow: one wide translucent stroke beneath the fill.
+    // Layer translucent strokes for a soft glass shadow, with a shorter
+    // falloff while compact.
     if (paint.shadow > 0) {
+        const blur = paint.shadowBlur * (0.2 + 0.8 * shape.depth) * s;
+        const spread = paint.shadowSpread * s;
         cr.save();
-        cr.translate(0, 4 * s);
+        cr.translate(0, (1 + 5 * shape.depth) * s);
         trace(cr, shape);
-        cr.setLineWidth(12 * s);
-        cr.setSourceRGBA(0, 0, 0, 0.09 * paint.shadow);
-        cr.stroke();
+        if (blur + spread > 0) {
+            cr.setSourceRGBA(0, 0, 0, 0.045 * paint.shadow);
+            for (const fraction of [1, 0.8, 0.6, 0.4, 0.2]) {
+                cr.setLineWidth(blur * fraction + 2 * spread);
+                cr.strokePreserve();
+            }
+        }
+        cr.setSourceRGBA(0, 0, 0, 0.15 * paint.shadow);
+        cr.fill();
         cr.restore();
     }
 
-    // Glass body: one vertical gradient continuing the pill's own light.
-    // Opaque through the shoulders, so the seam with the pill (backed by the
-    // panel) and the body (backed by the wallpaper) shows no step; the glass
-    // reaches the theme's opacity further down.
     const fill = new Cairo.LinearGradient(0, shape.top, 0, shape.bottom);
-    fill.addColorStopRGBA(0, ...paint.top, 1);
-    fill.addColorStopRGBA(Math.min(1, (shape.line + shape.shoulder - shape.top) / height),
-        ...paint.top, 1);
+    fill.addColorStopRGBA(0, ...paint.top, notch ? 1 : paint.alpha);
     fill.addColorStopRGBA(1, ...paint.bottom, paint.alpha);
     trace(cr, shape);
     cr.setSource(fill);
@@ -210,25 +193,22 @@ export function paintShape(cr, shape, paint) {
         cr.newPath();
     }
 
-    // Hairline edge (open: never across the pill's bottom). At rest the body
-    // has no height: only the fillets are edged, nothing along the panel line.
-    if (shape.bottom - shape.line < 0.5)
-        traceFillets(cr, shape);
-    else
+    if (paint.borderWidth > 0) {
         trace(cr, shape, true);
-    cr.setLineWidth(Math.max(1, s));
-    cr.setSourceRGBA(...paint.edge, paint.edgeAlpha);
-    cr.stroke();
+        cr.setLineWidth(paint.borderWidth * s);
+        cr.setSourceRGBA(...paint.edge, paint.edgeAlpha);
+        cr.stroke();
+    }
 
-    // The signature: a short reflection on the right shoulder (once there is one).
-    const strength = Math.max(0.45, shape.spread);
-    for (const [lineWidth, alpha] of shape.bottom - shape.line < 0.5 ? [] : [[5, 0.22], [1.6, 1]]) {
-        const shine = new Cairo.LinearGradient(shape.innerRight, 0, shape.right, 0);
+    const reflection = notch ? shape.flare : shape.radius;
+    if (reflection > 0) {
+        const shine = new Cairo.LinearGradient(0, shape.top, 0, shape.top + (notch ? shape.shoulder : shape.radius));
+        const strength = Math.max(notch ? 0.58 : 0.28, shape.spread);
         shine.addColorStopRGBA(0, ...paint.accent, 0);
-        shine.addColorStopRGBA(0.55, ...paint.accent, 0.95 * alpha * strength);
-        shine.addColorStopRGBA(1, ...paint.accent, 0.35 * alpha * strength);
-        traceShoulder(cr, shape);
-        cr.setLineWidth(lineWidth * s);
+        shine.addColorStopRGBA(0.55, ...paint.accent, strength);
+        shine.addColorStopRGBA(1, ...paint.accent, 0);
+        rightShoulder(cr, shape);
+        cr.setLineWidth(1.6 * s);
         cr.setSource(shine);
         cr.stroke();
     }
@@ -247,6 +227,7 @@ export function paintShape(cr, shape, paint) {
         cr.setSource(floor);
         cr.stroke();
     }
+    cr.restore();
 }
 
 export const hexToChannels = hex => hex.slice(1).match(/../g).map(pair => parseInt(pair, 16) / 255);

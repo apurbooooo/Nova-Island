@@ -1,5 +1,14 @@
 import {AMBIENT_FLOOR, GLASS_LIFT, MENISCUS_AMBIENT, mixHex} from './tokens.js';
-import {hexToChannels} from './meniscus.js';
+import {IslandShape, hexToChannels} from './meniscus.js';
+
+export const ISLAND_SHAPES = [
+    [IslandShape.PILL, 'Pill', 'A rounded capsule that opens into a floating surface.'],
+    [IslandShape.NOTCH, 'Notch', 'Joins the top panel and reserves room above maximized windows.'],
+];
+
+export function readIslandShape(settings) {
+    return readSetting(settings, 'island-shape', IslandShape.PILL);
+}
 
 export const SIZE = [
     ['compact-width', 'Compact width'], ['compact-height', 'Compact height'],
@@ -149,7 +158,7 @@ export function activeTheme(settings) {
 }
 
 // Colours for the Meniscus silhouette (shared/meniscus.paintShape), from the
-// same tokens as surfacePaint() so the lip continues the pill's lower light.
+// same theme tokens as surfacePaint().
 // `emphasis` is themeManager.Emphasis (string or null).
 export function meniscusPaint(tokens, emphasis = null) {
     const surface = tokens['surface-color'];
@@ -157,13 +166,16 @@ export function meniscusPaint(tokens, emphasis = null) {
     const edge = {focus: [accent, 1], pinned: [accent, 0.6], active: [accent, 0.4]}[emphasis] ??
         [tokens['border-color'], Math.min(1, (tokens['border-opacity'] + (emphasis === 'hover' ? 24 : 0)) / 100)];
     return {
-        top: hexToChannels(mixHex(surface, AMBIENT_FLOOR.color, AMBIENT_FLOOR.amount)),
+        top: hexToChannels(mixHex(surface, accent, GLASS_LIFT.compact)),
         bottom: hexToChannels(mixHex(surface, '#000000', 0.2)),
         alpha: tokens['glass-opacity'] / 100,
+        borderWidth: tokens['border-thickness'],
         edge: hexToChannels(edge[0]),
         edgeAlpha: edge[1],
         accent: hexToChannels(accent),
         ambient: hexToChannels(MENISCUS_AMBIENT),
         shadow: tokens['shadow-intensity'] / 100,
+        shadowBlur: tokens['shadow-blur'],
+        shadowSpread: tokens['shadow-spread'],
     };
 }

@@ -1,7 +1,7 @@
 import Clutter from 'gi://Clutter';
 import St from 'gi://St';
 
-import {TIMING, contentAlpha} from '../shared/meniscus.js';
+import {TIMING, compactContentAlpha, contentAlpha} from '../shared/meniscus.js';
 
 const SWITCH_DURATION = 180;
 const SWITCH_DISTANCE = 16;
@@ -35,15 +35,17 @@ export class AnimationEngine {
     #surface;
     #layer;
     #settings;
+    #compact;
     #generation = 0;
     #staggered = [];
     #indicatorTimeline = null;
     #indicatorTarget = null;
 
-    constructor(surface, layer, settings) {
+    constructor(surface, layer, settings, compact) {
         this.#surface = surface;
         this.#layer = layer;
         this.#settings = settings;
+        this.#compact = compact;
     }
 
     #duration(value) {
@@ -72,11 +74,21 @@ export class AnimationEngine {
     // A clip is paint-only: it does not relayout the surface.
     #clipToShape() {
         const surface = this.#surface;
-        const visible = Math.max(0, this.#layer.bottom - surface.y);
-        if (visible >= surface.height)
+        const shape = this.#layer.shape;
+        if (!shape)
+            return;
+        const left = Math.max(0, shape.left - surface.x);
+        const right = Math.min(surface.width, shape.right - surface.x);
+        const top = Math.max(0, shape.top - surface.y);
+        const bottom = Math.min(surface.height, shape.bottom - surface.y);
+        if (left === 0 && right >= surface.width && top === 0 && bottom >= surface.height)
             surface.remove_clip();
         else
-            surface.set_clip(0, 0, surface.width, visible);
+            surface.set_clip(left, top, Math.max(0, right - left), Math.max(0, bottom - top));
+    }
+
+    #setCompactOpacity(progress) {
+        this.#compact.opacity = Math.round(255 * compactContentAlpha(progress));
     }
 
     hide() {
@@ -84,6 +96,7 @@ export class AnimationEngine {
         this.#surface.remove_clip();
         this.#indicatorTimeline?.stop();
         this.#layer.setProgress(0);
+        this.#setCompactOpacity(0);
         const content = this.#surface.first_child;
         content.opacity = 255;
         content.translation_y = 0;
@@ -149,7 +162,7 @@ export class AnimationEngine {
     // by 70 ms, content is readable by 175 ms, the surface settles at 280 ms.
     // Collapse: content recedes in the first third, then the body draws back
     // into the pill. Either direction resumes from the current shape.
-    present(bounds, anchor, expanded, animate, view = null) {
+    present(bounds, expanded, animate, view = null) {
         const surface = this.#surface;
         const layer = this.#layer;
         const content = surface.first_child;
@@ -169,6 +182,7 @@ export class AnimationEngine {
         if (!motion || style === 'fade') {
             // Reduced motion (or the Fade style): the settled shape at once.
             layer.setProgress(expanded ? 1 : 0);
+            this.#setCompactOpacity(expanded ? 1 : 0);
             surface.remove_clip();
             content.translation_y = 0;
             if (expanded) {
@@ -195,6 +209,7 @@ export class AnimationEngine {
             }
             const startOpacity = content.opacity;
             layer.animate(1, Math.round(expandDuration * (1 - from)), u => {
+                this.#setCompactOpacity(u);
                 // Never dims content a reversal left visible.
                 const alpha = Math.max(startOpacity / 255, contentAlpha(u));
                 content.opacity = Math.round(255 * alpha);
@@ -209,6 +224,7 @@ export class AnimationEngine {
             const startOpacity = content.opacity;
             let elapsed = 0;
             layer.animate(0, duration, u => {
+                this.#setCompactOpacity(u);
                 elapsed = (1 - (from ? u / from : 0)) * duration;
                 content.opacity = Math.round(startOpacity * Math.max(0, 1 - elapsed / recede));
                 this.#clipToShape();
@@ -222,6 +238,7 @@ export class AnimationEngine {
             });
         } else {
             layer.setProgress(0);
+            this.#setCompactOpacity(0);
         }
     }
 
