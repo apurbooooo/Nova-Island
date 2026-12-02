@@ -61,7 +61,7 @@ From your checkout, pull the latest changes and run the installer again:
 
 ```bash
 git pull --ff-only
-./scripts/install.sh
+bash scripts/install.sh
 ```
 
 Then log out and back in. Your existing GSettings preferences are kept because the extension UUID and schema ID remain stable.
@@ -89,7 +89,7 @@ Log out and back in, then check:
 
 ```bash
 gnome-extensions info nova-island@fromapurbo
-journalctl --user -b --grep '\\[NOVA Island\\]'
+journalctl --user -b --grep '\[NOVA Island\]'
 ```
 
 Confirm that the reported version and state are what you expect.
