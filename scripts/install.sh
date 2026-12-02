@@ -47,7 +47,8 @@ fi
 
 # Some pack-tool versions omit the compiled schema. Add the freshly compiled
 # file only when it is not already present, avoiding duplicate ZIP entries.
-if ! unzip -Z1 "$bundle" | grep -Fxq 'schemas/gschemas.compiled'; then
+entries="$(unzip -Z1 "$bundle")"
+if ! printf '%s\n' "$entries" | grep -Fxq 'schemas/gschemas.compiled'; then
   (
     cd "$tmp_dir/schema-entry"
     zip -q "$bundle" schemas/gschemas.compiled
@@ -56,7 +57,8 @@ fi
 
 printf 'Checking bundle integrity...\n'
 unzip -tq "$bundle"
-if ! unzip -Z1 "$bundle" | grep -Fxq 'schemas/gschemas.compiled'; then
+entries="$(unzip -Z1 "$bundle")"
+if ! printf '%s\n' "$entries" | grep -Fxq 'schemas/gschemas.compiled'; then
   printf 'The bundle is missing schemas/gschemas.compiled.\n' >&2
   exit 1
 fi
