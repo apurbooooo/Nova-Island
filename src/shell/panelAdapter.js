@@ -151,6 +151,17 @@ export class PanelAdapter {
         return this.#dateMenu?.menu?.isOpen ?? false;
     }
 
+    notchObstacles() {
+        const middle = this.#center?.get_children().filter(actor => actor !== this.#container && actor !== this.#slot) ?? [];
+        return [this.#left, this.#right, this.#dateMenu, ...middle].flatMap(actor => {
+            if (!actor?.mapped)
+                return [];
+            const [left] = actor.get_transformed_position();
+            const [width] = actor.get_transformed_size();
+            return Number.isFinite(left) && width > 0 ? [{left, right: left + width}] : [];
+        });
+    }
+
     sync(monitor, workArea, settings, scale) {
         if (!monitor || !this.#panel.mapped) {
             this.restore();

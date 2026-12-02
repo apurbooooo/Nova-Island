@@ -127,8 +127,8 @@ app.connect('activate', async () => {
             return rect;
         };
         const bar = bounds('nova-sample-panel');
-        assert(bounds('nova-sample-compact').get_y() === bar.get_y() + bar.get_height(),
-            'Studio Notch must start at the panel boundary');
+        assert(bounds('nova-sample-compact').get_y() === bar.get_y(),
+            'Studio Notch must start at the panel’s top edge');
         settings.set_string('island-shape', 'pill');
         assert(pill.active && !notch.active, 'Picker did not follow the external settings write');
         await wait(150);

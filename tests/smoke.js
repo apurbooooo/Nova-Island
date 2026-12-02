@@ -317,7 +317,7 @@ export async function run() {
     const settings = extension.stateObj.getSettings();
     const compactWidth = settings.get_int('compact-width');
     const expandedWidth = settings.get_int('expanded-width');
-    await waitFor(() => island.width === compactWidth, 'compact width');
+    await waitFor(() => island.width === compactWidth && centered(island), 'compact width and panel allocation');
     assertCenteredInPanel(island);
     assert(/\d/.test(island.accessible_name), 'Compact island should expose a formatted time');
     print('PASS native panel ancestry, centering, panel bounds, and single visible clock');
@@ -380,7 +380,7 @@ export async function run() {
     settings.set_int('compact-height', 42);
     settings.set_int('top-offset', 20);
     settings.set_int('horizontal-offset', 38);
-    await waitFor(() => island.width === 180, 'live width setting');
+    await waitFor(() => island.width === 180 && centered(island), 'live width setting and panel allocation');
     assertCenteredInPanel(island);
     await waitFor(() => island.height === Main.panel.height - 4,
         'oversized compact height limited by the panel');
@@ -449,7 +449,7 @@ export async function run() {
         assert(islands().length === 1 && previews().length === 1, 'Duplicate or missing island after re-enable');
         const [after] = islands();
         assert(after !== before, 'Re-enable should create a new actor');
-        await waitFor(() => after.width === 180, 'persisted dimensions');
+        await waitFor(() => after.width === 180 && centered(after), 'persisted dimensions and panel allocation');
         assertCenteredInPanel(after);
         assert(extension.stateObj.getSettings().get_int('glass-opacity') === 79, 'Glass opacity did not persist after re-enable');
     }

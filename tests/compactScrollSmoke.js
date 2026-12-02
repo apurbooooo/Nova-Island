@@ -1,3 +1,4 @@
+// Run with NOVA_SCROLL_SHAPE=pill and NOVA_SCROLL_SHAPE=notch for both controls.
 import Clutter from 'gi://Clutter';
 import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
@@ -35,10 +36,17 @@ export async function run() {
     });
     await until(() => Main.extensionManager.lookup(UUID)?.stateObj, 'extension');
     const settings = Main.extensionManager.lookup(UUID).stateObj.getSettings();
-    const pill = () => find(Main.panel, 'nova-island');
+    const shape = GLib.getenv('NOVA_SCROLL_SHAPE') ?? 'pill';
+    const otherShape = shape === 'pill' ? 'notch' : 'pill';
+    const control = (mode = shape) => mode === 'notch' ? find(Main.layoutManager.uiGroup, 'nova-island-notch')
+        : find(Main.panel, 'nova-island');
     const preview = () => find(Main.layoutManager.uiGroup, 'nova-island-preview');
     const actor = name => find(preview(), name);
-    const compact = () => IDS[pill().get_child().get_children().findIndex(child => child.visible) - 1];
+    const compact = (mode = shape) => {
+        const children = control(mode).get_child().get_children().filter(child => child.name !== 'nova-pill-glass');
+        // Compact host order is the placeholder followed by the registered modules.
+        return IDS[children.findIndex(child => child.visible) - 1];
+    };
     const expanded = () => IDS.find(id => actor(`nova-module-${id}`)?.has_style_class_name('nova-media-selected'));
     const seat = global.stage.get_context().get_backend().get_default_seat();
     const pointer = seat.create_virtual_device(Clutter.InputDeviceType.POINTER_DEVICE);
@@ -71,6 +79,10 @@ export async function run() {
         pointer.notify_button(GLib.get_monotonic_time(), Clutter.BUTTON_PRIMARY, Clutter.ButtonState.RELEASED);
         await sleep(200);
     };
+    const key = symbol => {
+        keyboard.notify_keyval(GLib.get_monotonic_time(), symbol, Clutter.KeyState.PRESSED);
+        keyboard.notify_keyval(GLib.get_monotonic_time(), symbol, Clutter.KeyState.RELEASED);
+    };
     const down = Clutter.ScrollDirection.DOWN;
     const up = Clutter.ScrollDirection.UP;
     const screenshot = async name => {
@@ -89,6 +101,7 @@ export async function run() {
 
     await moveTo(20, 690);
     Main.overview.hide();
+    settings.set_string('island-shape', shape);
     settings.set_boolean('hover-expand', false);
     settings.set_boolean('reduce-motion', true);
     settings.set_boolean('track-previews', false);
@@ -101,8 +114,8 @@ export async function run() {
     });
     const player = await mockPlayer('NovaPillScroll', 'Pill scroll fixture');
     try {
-        await until(() => pill()?.mapped && actor('nova-module-media')?.visible, 'nine available modules');
-        const stable = pill();
+        await until(() => control()?.mapped && actor('nova-module-media')?.visible, 'nine available modules');
+        const stable = control();
         await until(() => stable.has_allocation() && stable.get_transformed_position().every(Number.isFinite), 'pill allocation');
         const [x, y] = stable.get_transformed_position();
         const width = stable.width;
@@ -112,7 +125,8 @@ export async function run() {
         for (let i = 1; i <= IDS.length; i++) {
             await wheel(down);
             assert(compact() === IDS[i % IDS.length], `compact next ${i}: ${compact()}`);
-            assert(pill() === stable && !preview().mapped, 'scroll recreated pill or expanded it');
+            assert(control() === stable && !preview().mapped && !stable.has_style_class_name('nova-island-pinned'),
+                'scroll recreated, expanded or pinned the compact control');
             assert(stable.width === width && stable.height === height &&
                 stable.get_transformed_position()[0] === x && stable.get_transformed_position()[1] === y,
             'compact geometry changed');
@@ -122,7 +136,7 @@ export async function run() {
             assert(compact() === IDS[(IDS.length - i) % IDS.length], `compact previous ${i}: ${compact()}`);
         }
         await screenshot('compact-clock');
-        print('PASS fixed compact pill: all nine modules, both directions/wrap, unchanged actor/geometry, stays collapsed');
+        print(`PASS compact ${shape}: all nine modules, both directions/wrap, unchanged actor/geometry, stays collapsed`);
 
         settings.set_boolean('media-enabled', false);
         await wheel(down);
@@ -160,7 +174,13 @@ export async function run() {
         await sleep(200);
         assert(compact() === 'media', 'smooth accumulation did not select exactly one module');
         await screenshot('compact-media');
-        print('PASS disabled/current-module fallback, explicit tools, priority order, wheel burst suppression and real smooth input');
+        settings.set_string('island-shape', otherShape);
+        await until(() => control(otherShape)?.mapped && control(otherShape).get_child(), 'alternate compact shape');
+        assert(compact(otherShape) === 'media' && !preview().mapped, 'shape switch discarded compact selection');
+        settings.set_string('island-shape', shape);
+        await until(() => stable.mapped && stable.get_child(), 'restore compact shape');
+        assert(compact() === 'media' && !preview().mapped, 'switch back discarded compact selection');
+        print('PASS disabled/current-module fallback, priority, burst suppression, smooth input and selection across shape switches');
 
         // Root bubbling observes propagation: owned wheel events stop, while
         // ignored horizontal and single-candidate events reach the stage.
@@ -181,10 +201,11 @@ export async function run() {
         await click();
         assert(preview().mapped && stable.has_style_class_name('nova-island-pinned') &&
             expanded() === 'notifications', 'click did not expand/pin selected module');
-        await select('system-monitor');
         await move(actor('nova-module-system-monitor'));
+        await click();
+        assert(expanded() === 'system-monitor', 'pointer click on the dock did not select its module');
         await wheel(down, 250);
-        assert(expanded() === 'system-monitor', 'dock still owns module wheel switching');
+        assert(expanded() === 'system-monitor', 'wheel over the dock switched the active module');
         await moveTo(preview().x + 130, preview().y + 28);
         await wheel(down, 400);
         assert(expanded() === 'quick-settings', 'non-interactive header did not switch');
@@ -219,8 +240,18 @@ export async function run() {
         await screenshot('expanded-emoji-content');
         await move(stable);
         const nextTop = IDS[(IDS.indexOf(compact()) + 1) % IDS.length];
-        await wheel(down, 400);
-        assert(compact() === nextTop && expanded() === nextTop, 'top pill did not switch while expanded');
+        settings.set_boolean('reduce-motion', false);
+        const host = preview().get_child().get_first_child();
+        for (let i = 0; i < 4; i++)
+            pointer.notify_discrete_scroll(GLib.get_monotonic_time(), down, Clutter.ScrollSource.WHEEL);
+        await until(() => expanded() === nextTop, 'burst switches the open module');
+        assert(compact() === nextTop && expanded() === nextTop && stable.has_style_class_name('nova-island-pinned') &&
+            host.get_children().filter(child => child.visible).length === 1,
+        'open wheel burst changed pin state or overlapped module views');
+        await sleep(450);
+        assert(expanded() === nextTop && host.get_children().find(child => child.visible).opacity === 255,
+            'open wheel burst did not settle on one module');
+        settings.set_boolean('reduce-motion', true);
         await click();
         assert(!preview().mapped && compact() === 'clock', 'unpin/collapse did not restore the automatic clock');
         settings.set_boolean('hover-expand', true);
@@ -232,9 +263,11 @@ export async function run() {
         assert(compact() === nextHover && expanded() === nextHover, 'pill wheel with default hover');
         print('PASS expanded header/background, isolated content/controls, real Emoji scrolling, desktop propagation, clicks/pin/collapse/hover');
         stable.grab_key_focus();
-        keyboard.notify_keyval(GLib.get_monotonic_time(), Clutter.KEY_Escape, Clutter.KeyState.PRESSED);
-        keyboard.notify_keyval(GLib.get_monotonic_time(), Clutter.KEY_Escape, Clutter.KeyState.RELEASED);
+        key(Clutter.KEY_Down);
+        await until(() => preview().contains(global.stage.get_key_focus()), 'Down moves focus into preview');
+        key(Clutter.KEY_Escape);
         await until(() => !preview().mapped, 'Escape still collapses');
+        print(`PASS ${shape} keyboard focus and rapid wheel transitions while open`);
         await moveTo(20, 690);
         settings.set_boolean('hover-expand', false);
         await sleep(settings.get_int('mouse-leave-delay') + 100);
@@ -255,7 +288,7 @@ export async function run() {
         Main.extensionManager.disableExtension(UUID);
         await sleep(100);
         Main.extensionManager.enableExtension(UUID);
-        await until(() => pill()?.mapped, 're-enable');
+        await until(() => control()?.mapped, 're-enable');
         assert(compact() === 'clock', 'manual selection leaked across disable');
         print('PASS unavailable media fallback, single-module propagation and disable/re-enable cleanup');
     } finally { await player.close(); }

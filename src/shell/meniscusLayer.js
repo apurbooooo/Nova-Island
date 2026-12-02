@@ -28,8 +28,8 @@ export class MeniscusLayer {
         this.#area = new St.DrawingArea({name: 'nova-meniscus', reactive: false, visible: false});
         parent.insert_child_below(this.#area, sibling);
         this.#area.connect('repaint', area => this.#repaint(area));
-        // The native panel's stacking puts it below the floating layer. Draw
-        // the resting pill inside its host so the clock sits above the glass.
+        // Paint the part inside the Pill's panel slot below its compact
+        // content. The floating canvas continues the same path at its floor.
         this.#compactArea = new St.DrawingArea({name: 'nova-pill-glass', reactive: false,
             x_expand: true, y_expand: true});
         compactHost.insert_child_at_index(this.#compactArea, 0);
@@ -74,11 +74,11 @@ export class MeniscusLayer {
             return;
         const resting = this.#progress === 0 && !this.#timeline;
         const box = extent(this.#geometry, PAINT_MARGIN * this.#geometry.scale, resting);
-        if (this.#box && ['x1', 'y1', 'x2', 'y2'].every(key => box[key] === this.#box[key]))
-            return;
-        this.#box = box;
-        this.#area.set_position(box.x1, box.y1);
-        this.#area.set_size(box.x2 - box.x1, box.y2 - box.y1);
+        if (!this.#box || ['x1', 'y1', 'x2', 'y2'].some(key => box[key] !== this.#box[key])) {
+            this.#box = box;
+            this.#area.set_position(box.x1, box.y1);
+            this.#area.set_size(box.x2 - box.x1, box.y2 - box.y1);
+        }
     }
 
     setPaint(paint) {
@@ -203,7 +203,7 @@ export class MeniscusLayer {
     }
 
     #queueRepaint() {
-        const compact = this.#geometry?.mode === IslandShape.PILL && this.#progress === 0;
+        const compact = this.#geometry?.mode === IslandShape.PILL;
         if (compact || this.#paintCompact !== compact)
             this.#compactArea.queue_repaint();
         this.#paintCompact = compact;
@@ -213,24 +213,33 @@ export class MeniscusLayer {
     #repaintCompact(area) {
         if (!this.#paintCompact || !this.#paint)
             return;
-        const [width, height] = area.get_surface_size();
-        const compact = {x: 0, y: 0, width, height};
-        const {scale, radius} = this.#geometry;
+        const {x, y} = this.#geometry.compact;
         const cr = area.get_context();
-        paintShape(cr, shapeAt({mode: IslandShape.PILL, compact, expanded: compact, scale, radius}, 0),
-            {...this.#paint, accent: this.#accent});
+        cr.translate(-x, -y);
+        paintShape(cr, this.shape, {...this.#paint, accent: this.#accent, artwork: this.#artwork});
         cr.$dispose();
     }
 
     #repaint(area) {
-        if (!this.#geometry || !this.#paint || this.#paintCompact)
+        if (!this.#geometry || !this.#paint)
+            return;
+        const shape = this.shape;
+        if (shape.anchor && shape.depth === 0)
             return;
         const cr = area.get_context();
-        cr.translate(-this.#box.x1, -this.#box.y1);
-        paintShape(cr, shapeAt(this.#geometry, this.#progress),
-            {...this.#paint, accent: this.#accent, artwork: this.#artwork});
+        const box = this.#box;
+        if (shape.anchor) {
+            // A one-stage-pixel overlap keeps fractional filtering at the
+            // slot edge from showing a dark line through the bridge.
+            const top = shape.anchor.bottom - box.y1 - 1;
+            cr.rectangle(0, top, box.x2 - box.x1, box.y2 - box.y1 - top);
+            cr.clip();
+        }
+        cr.translate(-box.x1, -box.y1);
+        paintShape(cr, shape, {...this.#paint, accent: this.#accent, artwork: this.#artwork});
         cr.$dispose();
     }
+
 }
 
 export {hexToChannels};

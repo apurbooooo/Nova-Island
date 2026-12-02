@@ -1,7 +1,7 @@
 import Clutter from 'gi://Clutter';
 import St from 'gi://St';
 
-import {TIMING, compactContentAlpha, contentAlpha} from '../shared/meniscus.js';
+import {IslandShape, TIMING, compactContentAlpha, contentAlpha} from '../shared/meniscus.js';
 
 const SWITCH_DURATION = 180;
 const SWITCH_DISTANCE = 16;
@@ -77,9 +77,9 @@ export class AnimationEngine {
         const shape = this.#layer.shape;
         if (!shape)
             return;
-        const left = Math.max(0, shape.left - surface.x);
-        const right = Math.min(surface.width, shape.right - surface.x);
-        const top = Math.max(0, shape.top - surface.y);
+        const left = Math.max(0, (shape.bodyLeft ?? shape.left) - surface.x);
+        const right = Math.min(surface.width, (shape.bodyRight ?? shape.right) - surface.x);
+        const top = Math.max(0, (shape.bodyTop ?? shape.top) - surface.y);
         const bottom = Math.min(surface.height, shape.bottom - surface.y);
         if (left === 0 && right >= surface.width && top === 0 && bottom >= surface.height)
             surface.remove_clip();
@@ -88,7 +88,8 @@ export class AnimationEngine {
     }
 
     #setCompactOpacity(progress) {
-        this.#compact.opacity = Math.round(255 * compactContentAlpha(progress));
+        this.#compact.opacity = this.#settings.islandShape === IslandShape.PILL
+            ? 255 : Math.round(255 * compactContentAlpha(progress));
     }
 
     hide() {

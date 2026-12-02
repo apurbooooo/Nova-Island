@@ -6,6 +6,7 @@ import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
 import GdkPixbuf from 'gi://GdkPixbuf';
 import Shell from 'gi://Shell';
+import St from 'gi://St';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import {sleep, waitTestWindows} from 'resource:///org/gnome/shell/ui/scripting.js';
 
@@ -87,6 +88,33 @@ async function shot(x, y, width, height, path = null) {
     return pixels;
 }
 
+async function assertNotchAtEdge(layer, panelX, panelY, center, scale) {
+    // Sample the top rows of the transparent panel on the physical pixel grid.
+    const grid = [1, 2, 3, 4, 5, 6, 7, 8].find(k => Number.isInteger(k * scale)) ?? 1;
+    const snap = value => Math.round(value / grid) * grid;
+    const height = grid;
+    const sample = [snap(center - 4), panelY, snap(8), height];
+    const outside = [snap(panelX + 100), ...sample.slice(1)];
+    const covered = await shot(...sample);
+    const beside = await shot(...outside);
+    layer.hide();
+    let exposed;
+    try {
+        await sleep(80);
+        exposed = await shot(...sample);
+        const besideExposed = await shot(...outside);
+        assert(beside.every((value, i) => value === besideExposed[i]), 'Notch repainted an unrelated part of the panel');
+    } finally {
+        layer.show();
+        await sleep(80);
+    }
+    const rowSize = covered.length / (height * scale);
+    for (let i = 0; i < covered.length; i += rowSize) {
+        assert(covered.subarray(i, i + rowSize).some((value, j) => Math.abs(value - exposed[i + j]) > 5),
+            `Transparent panel gap above Notch at row ${i / rowSize} at ${scale}x`);
+    }
+}
+
 const title = 'NOVA maximized boundary test';
 let windowProcess = null;
 let keepAlive = 0;
@@ -160,6 +188,12 @@ export async function run() {
         .find(window => window?.get_title() === title);
     await until(() => findWindow()?.maximized_vertically, 'maximized GTK window', 600);
     const window = findWindow();
+    const shapeCenter = () => (layer().novaShape.left + layer().novaShape.right) / 2;
+    const panelBackdrop = new Clutter.Actor({width: 0, height: 0, layout_manager: new Clutter.FixedLayout()});
+    const background = new St.Widget({style: 'background-color: #293246;'});
+    background.add_constraint(new Clutter.BindConstraint({source: Main.panel, coordinate: Clutter.BindCoordinate.SIZE}));
+    panelBackdrop.add_child(background);
+    Main.layoutManager.panelBox.insert_child_at_index(panelBackdrop, 0);
     for (const scale of scales) {
         settings.set_string('island-shape', IslandShape.PILL);
         const applied = await applyScale(proxy, scale);
@@ -183,14 +217,15 @@ export async function run() {
                     Math.abs(x - shape.left) < 1;
             }, `reallocated compact ${mode} at ${scale}x`);
             const notch = mode === IslandShape.NOTCH;
-            const [, panelY] = Main.panel.get_transformed_position();
-            const line = panelY + Main.panel.get_transformed_size()[1];
+            const [panelX, panelY] = Main.panel.get_transformed_position();
+            const [, panelHeight] = Main.panel.get_transformed_size();
+            const line = panelY + panelHeight;
             const [px, py] = island(mode).get_transformed_position();
             const [pw, ph] = island(mode).get_transformed_size();
             const shape = layer().novaShape;
-            assert(notch ? shape.top === line && shape.bottom > line : shape.bottom <= line,
+            assert((!notch || (shape.top === panelY && py === panelY)) && shape.bottom <= line,
                 `incorrect compact ${mode} placement at ${scale}x`);
-            const safeTop = Math.ceil(notch ? shape.bottom : line);
+            const safeTop = Math.ceil(line);
             await until(() => window.get_frame_rect().y === safeTop, `${mode} maximized window boundary ${safeTop}`);
             await sleep(550);
             if (!notch) {
@@ -216,14 +251,30 @@ export async function run() {
             assert(withIsland.length === withoutLayer.length && changed === 0,
                 `compact ${mode} changed ${changed} channels over the maximized window at ${scale}x`);
             const tag = `${mode}-${String(scale).replace('.', '_')}x`;
+            if (notch) {
+                const time = find(island(mode), 'nova-clock-compact-time');
+                const [, timeY] = time.get_transformed_position();
+                assert(timeY >= panelY && timeY + time.get_transformed_size()[1] <= line,
+                    'The Notch clock must move to the top with its surface');
+                Main.panel.set_style('background-color: transparent; background-image: none; box-shadow: none;');
+                await until(() => Main.panel.get_theme_node().get_background_color().alpha === 0, 'transparent panel');
+                await sleep(400);
+                await assertNotchAtEdge(layer(), panelX, panelY, shapeCenter(), scale);
+            }
             if (directory)
                 await shot(px - 90, panelY, pw + 180, safeTop - panelY + 34, `${directory}/${tag}-compact.png`);
 
             settings.set_boolean('hover-expand', true);
             move(px + pw / 2, py + ph / 2);
             await until(() => preview()?.mapped && layer().novaProgress > 0, `${mode} hover expansion`);
-            if (notch)
-                assert(layer().novaShape.top === line, 'notch seam moved during expansion');
+            if (notch) {
+                assert(layer().novaShape.top === panelY && Math.abs(shapeCenter() - px - pw / 2) < 1,
+                    'Notch seam or center moved during expansion');
+            } else {
+                const anchor = layer().novaShape.anchor;
+                assert(anchor.left === px && anchor.right === px + pw && layer().novaShape.top === py,
+                    'Pill anchor moved during expansion');
+            }
             await until(() => layer().novaProgress === 1, `${mode} expansion settled`);
             const [bx, by] = preview().get_transformed_position();
             const [bw, bh] = preview().get_transformed_size();
@@ -231,6 +282,27 @@ export async function run() {
                 `incorrect expanded ${mode} position ${by} vs panel line ${line}`);
             assert(layer().novaShape.radius > shape.radius && layer().novaShape.bottom >= by + bh - 1,
                 `expanded ${mode} does not enclose its content`);
+            const host = preview().get_child().get_first_child();
+            assert(host.has_style_class_name('nova-frame-content-notch') === notch,
+                `${mode} content inset does not match its shape at ${scale}x`);
+            if (notch) {
+                const widget = host.get_children().find(child => child.visible);
+                const [hx] = host.get_transformed_position();
+                const [wx] = widget.get_transformed_position();
+                const [ww] = widget.get_transformed_size();
+                const left = wx - hx;
+                const right = hx + host.get_transformed_size()[0] - wx - ww;
+                const inset = 8 * St.ThemeContext.get_for_stage(global.stage).scale_factor;
+                assert(left >= inset - 1 && right >= inset - 1 && Math.abs(left - right) <= 1,
+                    `uneven Notch module inset at ${scale}x: ${left}, ${right}`);
+            }
+            if (notch)
+                await assertNotchAtEdge(layer(), panelX, panelY, shapeCenter(), scale);
+            if (!notch) {
+                const open = layer().novaShape;
+                assert(open.anchor.bottom === py + ph && open.bodyTop === by && open.top < line &&
+                    island(mode).get_child().opacity === 255, 'Pill capsule and its content must remain visible');
+            }
 
             const [cx, cy] = calendar.get_transformed_position();
             const [cw, ch] = calendar.get_transformed_size();
@@ -254,8 +326,45 @@ export async function run() {
             settings.set_boolean('hover-expand', false);
             move(5, 500);
             print(`PASS ${mode} ${scale}x (${applied.mode}): max-window boundary, expansion, pointer travel and calendar`);
+
+            if (notch) {
+                const savedWidth = settings.get_int('expanded-width');
+                const themeScale = St.ThemeContext.get_for_stage(global.stage).scale_factor;
+                for (const offset of [-180, 180]) {
+                    settings.set_int('horizontal-offset', offset);
+                    await until(() => island(mode).has_allocation() &&
+                        Math.sign(shapeCenter() - px - pw / 2) === Math.sign(offset), 'offset compact Notch');
+                    const center = shapeCenter();
+                    const aligned = () => layer().novaShape.top === panelY && Math.abs(shapeCenter() - center) < 1;
+                    const tabHit = global.stage.get_actor_at_pos(Clutter.PickMode.REACTIVE, cx + cw / 2, cy + ch / 2);
+                    assert(calendar.contains(tabHit), 'offset Notch covered the calendar');
+                    island(mode).emit('clicked', Clutter.BUTTON_PRIMARY);
+                    await until(() => layer().novaProgress > 0 && layer().novaProgress < 1, 'offset Notch opening');
+                    assert(aligned(), 'offset Notch drifted while opening');
+                    await until(() => layer().novaProgress === 1, 'offset Notch open');
+                    assert(aligned() && Math.abs(preview().x + preview().width / 2 - center) < 1,
+                        'offset Notch body lost its panel center');
+                    settings.set_int('expanded-width', 560);
+                    await until(() => {
+                        assert(aligned(), 'offset Notch drifted while resizing');
+                        return preview().width === 560 * themeScale;
+                    }, 'wider Notch');
+                    assert(aligned() && Math.abs(preview().x + preview().width / 2 - center) < 1 &&
+                        window.get_frame_rect().y === safeTop, 'resizing moved the Notch or its maximized-window boundary');
+                    island(mode).emit('clicked', Clutter.BUTTON_PRIMARY);
+                    await until(() => layer().novaProgress > 0 && layer().novaProgress < 1, 'offset Notch closing');
+                    assert(aligned(), 'offset Notch drifted while closing');
+                    await until(() => layer().novaProgress === 0 && !preview().visible, 'offset Notch closed');
+                    assert(aligned(), 'offset Notch moved after collapse');
+                    settings.set_int('expanded-width', savedWidth);
+                }
+                settings.set_int('horizontal-offset', 0);
+                Main.panel.set_style(null);
+                print(`PASS Notch at the display edge with a transparent panel, offsets and fixed center at ${scale}x`);
+            }
         }
     }
+    panelBackdrop.destroy();
     move(5, 500);
     settings.set_boolean('hover-expand', false);
     const click = mode => island(mode).emit('clicked', Clutter.BUTTON_PRIMARY);

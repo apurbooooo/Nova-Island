@@ -12,7 +12,7 @@ import {MODULES, MODULE_ICONS, meniscusPaint} from '../shared/studio.js';
 import {IslandScrollAction} from './islandScrollAction.js';
 import {AnimationEngine, motionEnabled} from './animationEngine.js';
 import {MeniscusLayer} from './meniscusLayer.js';
-import {previewBounds} from './layoutEngine.js';
+import {notchAnchor, previewBounds} from './layoutEngine.js';
 import {PanelAdapter, PanelPlacement} from './panelAdapter.js';
 import {StateManager} from './stateManager.js';
 import {Emphasis, applyAppearance, applyPinnedStyle, contentAlignment, emphasisFor} from './themeManager.js';
@@ -26,7 +26,6 @@ export class IslandController {
     #state = new StateManager(this.#bus);
     #button;
     #notchButton;
-    #notchStrut;
     #preview;
     #panel;
     #placement = PanelPlacement.HIDDEN;
@@ -180,11 +179,6 @@ export class IslandController {
         Main.layoutManager.addChrome(notchButton);
         Main.layoutManager.uiGroup.set_child_above_sibling(notchButton, preview);
         lifecycle.add(() => Main.layoutManager.removeChrome(notchButton));
-        this.#notchStrut = new Clutter.Actor({name: 'nova-notch-reservation', reactive: false});
-        lifecycle.add(() => {
-            this.#reserveNotch(null);
-            this.#notchStrut.destroy();
-        });
         this.#animation = new AnimationEngine(preview, this.#meniscus, this.#settings, this.#compactHost);
         for (const property of ['x', 'y', 'width', 'height', 'visible'])
             lifecycle.connect(preview, `notify::${property}`, () => this.#syncMeniscus());
@@ -287,6 +281,11 @@ export class IslandController {
     }
 
     #isIslandScrollTarget(actor, event) {
+        // Capture is already scoped to the control's reactive event path.
+        // PickMode.ALL can return the glass above it or a decorative child.
+        if (actor !== this.#preview)
+            return actor === this.#compactControl;
+
         const [x, y] = event.get_coords();
         // Pick ALL includes non-reactive text and backgrounds. Using only the
         // reactive event source could mistake a module's body for empty space.
@@ -302,8 +301,6 @@ export class IslandController {
         }
         if (node !== actor)
             return false;
-        if (actor === this.#compactControl)
-            return true;
         // Only structural background or a non-interactive header is opt-in.
         // Other module content remains untouched even without a ScrollView.
         return header || hit === actor || hit === actor.get_child() ||
@@ -475,6 +472,10 @@ export class IslandController {
 
     #updateAppearance() {
         const tokens = this.#settings.appearance;
+        if (this.#isNotch)
+            this.#expandedHost.add_style_class_name('nova-frame-content-notch');
+        else
+            this.#expandedHost.remove_style_class_name('nova-frame-content-notch');
         Theme.set(tokens);
         const alignment = contentAlignment(this.#settings.get('content-alignment', 'center'));
         for (const widget of this.#instances.values())
@@ -503,24 +504,15 @@ export class IslandController {
             mediaOpen ? media.backdrop : null, animate, color => media?.paintAccent(color));
     }
 
-    #panelBottom() {
-        const [, y] = Main.panel.get_transformed_position();
-        return y + Main.panel.get_transformed_size()[1];
+    #panelRect() {
+        const [x, y] = Main.panel.get_transformed_position();
+        const [width, height] = Main.panel.get_transformed_size();
+        return {x, y, width, height};
     }
 
-    // A top-edge strut protects maximized windows. Its height stays at the
-    // compact depth while the expanded surface is free to overlay the desktop.
-    #reserveNotch(monitor, bottom = 0) {
-        const actor = this.#notchStrut;
-        if (!monitor) {
-            if (actor.get_parent())
-                Main.layoutManager.removeChrome(actor);
-            return;
-        }
-        actor.set_position(monitor.x, monitor.y);
-        actor.set_size(monitor.width, Math.ceil(bottom) - monitor.y);
-        if (!actor.get_parent())
-            Main.layoutManager.addChrome(actor, {affectsStruts: true});
+    #notchBounds(panel, workArea, scale) {
+        return notchAnchor(panel, workArea, this.#anchor, this.#settings.layout.horizontalOffset, scale,
+            this.#panel.notchObstacles());
     }
 
     #syncMeniscus() {
@@ -536,30 +528,30 @@ export class IslandController {
         if (!this.#anchor)
             return;
         const scale = this.#theme.scale_factor;
-        const line = this.#panelBottom();
-        const compact = {...this.#anchor};
         const notch = this.#isNotch;
         const {primaryMonitor: monitor} = Main.layoutManager;
+        const panel = notch ? this.#panelRect() : null;
+        const compact = notch && monitor
+            ? this.#notchBounds(panel, Main.layoutManager.getWorkAreaForMonitor(monitor.index), scale)
+            : this.#anchor;
+        if (!compact || !monitor) {
+            this.#notchButton.hide();
+            this.#meniscus.visible = false;
+            return;
+        }
         if (notch) {
-            compact.y = line;
             this.#notchButton.set_position(compact.x, compact.y);
             this.#notchButton.set_size(compact.width, compact.height);
         }
-        this.#reserveNotch(notch ? monitor : null, compact.y + compact.height);
-
         const preview = this.#preview;
         const expanded = preview.visible || this.#state.expanded
-            ? {x: preview.x, y: preview.y, width: preview.width, height: preview.height}
+            ? {x: notch ? compact.x + (compact.width - preview.width) / 2 : preview.x,
+                y: preview.y, width: preview.width, height: preview.height}
             : compact;
         this.#meniscus.setGeometry({mode: this.#settings.islandShape, compact, expanded,
             radius: this.#settings.appearance['border-radius'] * scale, scale});
-
-        // Wait for Mutter to move the work-area boundary before painting any
-        // compact pixels below the panel, including on a live mode switch.
-        const reserved = !notch || (monitor &&
-            Main.layoutManager.getWorkAreaForMonitor(monitor.index).y >= compact.y + compact.height);
-        this.#notchButton.visible = notch && reserved;
-        this.#meniscus.visible = reserved;
+        this.#notchButton.visible = notch;
+        this.#meniscus.visible = true;
     }
 
     // A new notification briefly takes the compact slot, then hands it back
@@ -736,11 +728,16 @@ export class IslandController {
             return null;
 
         const workArea = Main.layoutManager.getWorkAreaForMonitor(primaryMonitor.index);
-        const {x: anchorX, y: anchorY, width: anchorWidth, height: anchorHeight} = this.#anchor;
         const notch = this.#isNotch;
-        const top = !notch && this.#placement === PanelPlacement.FLOATING
-            ? anchorY + anchorHeight : this.#panelBottom();
+        const scale = this.#theme.scale_factor;
         const layout = this.#settings.layout;
+        const panel = this.#panelRect();
+        const anchor = notch ? this.#notchBounds(panel, workArea, scale) : this.#anchor;
+        if (!anchor)
+            return null;
+        const {x: anchorX, y: anchorY, width: anchorWidth, height: anchorHeight} = anchor;
+        const top = !notch && this.#placement === PanelPlacement.FLOATING
+            ? anchorY + anchorHeight : panel.y + panel.height;
         layout.topOffset = notch ? 0 : PILL_CLEARANCE;
         layout.expandedHeight += CONTENT_TOP;
         if (this.#expanded?.lyricsOpen) {
@@ -750,7 +747,6 @@ export class IslandController {
             // Size to the module's content: the configured width is a floor and the
             // configured height is a floor for the maximum before scrolling.
             const {minWidth = 0, minHeight = 140, maxHeight = 520} = this.#expanded.fit;
-            const scale = this.#theme.scale_factor;
             layout.expandedWidth = Math.max(layout.expandedWidth, minWidth);
             // The surface carries an explicit animated size, so measure its child.
             const node = this.#preview.get_theme_node();
@@ -760,9 +756,8 @@ export class IslandController {
             layout.expandedHeight = Math.max(minHeight + CONTENT_TOP,
                 Math.min(Number.isFinite(natural) ? Math.ceil(natural / scale) : layout.expandedHeight, Math.max(maxHeight, layout.expandedHeight)));
         }
-        const panelAnchored = this.#placement === PanelPlacement.PANEL || notch;
-        const bounds = previewBounds(workArea, top, anchorX + anchorWidth / 2, layout, this.#theme.scale_factor,
-            panelAnchored);
+        const bounds = previewBounds(workArea, top, anchorX + anchorWidth / 2, layout, scale,
+            {panelAnchored: this.#placement === PanelPlacement.PANEL || notch, fixedCenter: notch});
         if (bounds && !Object.values(bounds).every(Number.isFinite)) {
             return this.#previewTarget;
         }
@@ -844,7 +839,6 @@ export class IslandController {
             this.#previewTarget = null;
             button.hide();
             this.#notchButton.hide();
-            this.#reserveNotch(null);
             this.#meniscus.visible = false;
             return;
         }
@@ -861,7 +855,8 @@ export class IslandController {
         if (!expanded) {
             this.#tooltip.hide();
             this.#cancelTrackTimer();
-            this.#resetModuleSelection();
+            if (this.#previewTarget || this.#preview.visible)
+                this.#resetModuleSelection();
         }
         const target = expanded || this.#preview.visible ? this.#bounds() : null;
         if (!target)

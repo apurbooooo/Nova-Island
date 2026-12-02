@@ -38,27 +38,50 @@ export function contentAlpha(u) {
     return clamp01((u - 0.42) / (TIMING.readable / TIMING.settle - 0.42));
 }
 
-// The compact and expanded boxes use the same coordinates as the painter.
-// For Notch, both boxes start at the bottom of the panel. Only width and
-// depth change during motion. For Pill, depth also moves the top into place.
+// Both shapes keep their top edge fixed. The Pill keeps its capsule and
+// joins its lower edge to the expanding body.
 export function shapeAt(g, u) {
     const {spread, depth} = phase(u);
     const {compact, expanded, mode, scale = 1} = g;
     const notch = mode === IslandShape.NOTCH;
     const lerp = (a, b, amount) => a + (b - a) * amount;
-    const edge = notch ? 6 * scale * spread : 0;
-    const left = lerp(compact.x, expanded.x, spread) - edge;
-    const right = lerp(compact.x + compact.width, expanded.x + expanded.width, spread) + edge;
-    // Clear the panel before the pill spreads far enough to reach its neighbors.
-    const top = notch ? compact.y : lerp(compact.y, expanded.y, easeInOutCubic(clamp01(u / 0.25)));
-    const height = lerp(compact.height, expanded.height, depth);
-    const bottom = top + height;
-    const shoulder = notch ? Math.min(height * 0.36, lerp(8, 16, spread) * scale) : 0;
-    const flare = notch ? Math.min((right - left) / 8, shoulder * 1.15) : 0;
-    const desiredRadius = notch ? Math.max(g.radius, 0.18 * height) : lerp(compact.height / 2,
-        Math.max(g.radius, 0.18 * height), depth);
-    const radius = Math.min(desiredRadius, height / 2, (right - left) / 2 - flare);
-    return {mode, left, right, top, bottom, radius, shoulder, flare, spread, depth, scale};
+    const top = compact.y;
+    if (notch) {
+        const height = lerp(compact.height, expanded.y + expanded.height - top, depth);
+        const bottom = top + height;
+        const shoulder = Math.min(height * 0.36, lerp(8, 16, spread) * scale);
+        const flare = Math.min(compact.width / 8, shoulder * 1.15);
+        const radius = Math.min(Math.max(g.radius, 0.18 * height), height / 2, compact.width / 2 - flare);
+        // Keep the screen-edge opening within the free panel slot. The
+        // shoulders can spread once the body is below the panel controls.
+        const joinTop = Math.max(expanded.y, top + shoulder);
+        const room = Math.max(0, bottom - radius - joinTop);
+        const grow = spread * easeInOutCubic(clamp01(room / (24 * scale)));
+        const joinBottom = joinTop + Math.min(18 * scale, room / 2);
+        const neckLeft = compact.x;
+        const neckRight = compact.x + compact.width;
+        const edge = 6 * scale * grow;
+        const bodyLeft = lerp(neckLeft, expanded.x, grow) - edge;
+        const bodyRight = lerp(neckRight, expanded.x + expanded.width, grow) + edge;
+        return {mode, left: Math.min(neckLeft, bodyLeft), right: Math.max(neckRight, bodyRight),
+            neckLeft, neckRight, bodyLeft, bodyRight, joinTop, joinBottom, grow,
+            top, bottom, radius, shoulder, flare, spread, depth, scale};
+    }
+
+    const left = lerp(compact.x, expanded.x, spread);
+    const right = lerp(compact.x + compact.width, expanded.x + expanded.width, spread);
+    const anchor = {
+        left: compact.x, right: compact.x + compact.width, bottom: top + compact.height,
+        radius: Math.min(compact.height, compact.width) / 2,
+    };
+    const bodyTop = lerp(anchor.bottom, Math.max(anchor.bottom, expanded.y), depth);
+    const bodyHeight = expanded.height * depth;
+    const radius = bodyHeight > 0
+        ? Math.min(Math.max(g.radius, 0.18 * bodyHeight), bodyHeight / 2, (right - left) / 2)
+        : anchor.radius;
+    return {mode, anchor, left: Math.min(left, anchor.left), right: Math.max(right, anchor.right),
+        top, bottom: bodyTop + bodyHeight, bodyTop, bodyLeft: left, bodyRight: right,
+        radius, shoulder: 0, flare: 0, spread, depth, scale};
 }
 
 export function extent(g, margin, compactOnly = false) {
@@ -72,39 +95,95 @@ export function extent(g, margin, compactOnly = false) {
     };
 }
 
-// Both outlines share rounded lower corners. The notch starts at the panel
-// seam, then turns inward toward each vertical wall. For strokes the seam
-// stays open so it reads as part of the panel.
+// The Notch curves inward immediately at the top edge.
 function rightShoulder(cr, shape) {
-    const {mode, top, right, radius, shoulder, flare} = shape;
+    const {anchor, top, neckRight, shoulder, flare} = shape;
     const k = KAPPA;
-    if (mode === IslandShape.NOTCH) {
-        cr.moveTo(right, top);
-        cr.curveTo(right - flare * k, top, right - flare, top + shoulder * (1 - k),
-            right - flare, top + shoulder);
+    if (!anchor) {
+        cr.moveTo(neckRight, top);
+        cr.curveTo(neckRight - flare * k, top, neckRight - flare, top + shoulder * (1 - k),
+            neckRight - flare, top + shoulder);
     } else {
-        cr.moveTo(right - radius, top);
-        cr.curveTo(right - radius * (1 - k), top, right, top + radius * (1 - k), right, top + radius);
+        const {right: edge, radius} = anchor;
+        cr.moveTo(edge - radius, top);
+        cr.curveTo(edge - radius * (1 - k), top, edge, top + radius * (1 - k), edge, top + radius);
     }
+}
+
+function roundedFloor(cr, left, right, bottom, radius) {
+    const inset = radius * (1 - KAPPA);
+    cr.lineTo(right, bottom - radius);
+    cr.curveTo(right, bottom - inset, right - inset, bottom, right - radius, bottom);
+    cr.lineTo(left + radius, bottom);
+    cr.curveTo(left + inset, bottom, left, bottom - inset, left, bottom - radius);
+}
+
+function tracePillBody(cr, shape) {
+    const {anchor, bodyTop, bodyLeft, bodyRight, bottom, radius} = shape;
+    const k = KAPPA;
+    const centre = (anchor.left + anchor.right) / 2;
+    const half = (anchor.right - anchor.left) / 2;
+    const neck = Math.min(half * 0.52, half - anchor.radius);
+    const landing = Math.min(half * 0.76, (bodyRight - bodyLeft) / 2 - radius);
+    const landingCentre = Math.max(bodyLeft + radius + landing,
+        Math.min(bodyRight - radius - landing, centre));
+    const handle = Math.min((bodyTop - anchor.bottom) * 1.3, neck / 2);
+    const anchorRight = centre + neck;
+    const anchorLeft = centre - neck;
+    const landingRight = landingCentre + landing;
+    const landingLeft = landingCentre - landing;
+
+    // Follow the original capsule down each side and leave its floor
+    // tangent to the bridge. The same path draws the shoulders and body.
+    cr.lineTo(anchor.right, anchor.bottom - anchor.radius);
+    cr.curveTo(anchor.right, anchor.bottom - anchor.radius * (1 - k),
+        anchor.right - anchor.radius * (1 - k), anchor.bottom, anchor.right - anchor.radius, anchor.bottom);
+    cr.lineTo(anchorRight, anchor.bottom);
+    cr.curveTo(anchorRight - handle, anchor.bottom, landingRight - handle, bodyTop, landingRight, bodyTop);
+    cr.lineTo(bodyRight - radius, bodyTop);
+    cr.curveTo(bodyRight - radius * (1 - k), bodyTop,
+        bodyRight, bodyTop + radius * (1 - k), bodyRight, bodyTop + radius);
+    roundedFloor(cr, bodyLeft, bodyRight, bottom, radius);
+    cr.lineTo(bodyLeft, bodyTop + radius);
+    cr.curveTo(bodyLeft, bodyTop + radius * (1 - k),
+        bodyLeft + radius * (1 - k), bodyTop, bodyLeft + radius, bodyTop);
+    cr.lineTo(landingLeft, bodyTop);
+    cr.curveTo(landingLeft + handle, bodyTop, anchorLeft + handle, anchor.bottom, anchorLeft, anchor.bottom);
+    cr.lineTo(anchor.left + anchor.radius, anchor.bottom);
+    cr.curveTo(anchor.left + anchor.radius * (1 - k), anchor.bottom,
+        anchor.left, anchor.bottom - anchor.radius * (1 - k), anchor.left, anchor.bottom - anchor.radius);
 }
 
 export function trace(cr, shape, open = false) {
     const {mode, top, bottom, radius, shoulder, flare} = shape;
     const notch = mode === IslandShape.NOTCH;
-    const left = shape.left + flare;
-    const right = shape.right - flare;
     const k = KAPPA;
     rightShoulder(cr, shape);
-    cr.lineTo(right, bottom - radius);
-    cr.curveTo(right, bottom - radius * (1 - k), right - radius * (1 - k), bottom, right - radius, bottom);
-    cr.lineTo(left + radius, bottom);
-    cr.curveTo(left + radius * (1 - k), bottom, left, bottom - radius * (1 - k), left, bottom - radius);
     if (notch) {
+        const {neckLeft, neckRight, bodyLeft, bodyRight, joinTop, joinBottom, grow} = shape;
+        const left = neckLeft + flare;
+        const right = neckRight - flare;
+        if (grow > 0) {
+            const middle = (joinTop + joinBottom) / 2;
+            cr.lineTo(right, joinTop);
+            cr.curveTo(right, middle, bodyRight - flare, middle, bodyRight - flare, joinBottom);
+            roundedFloor(cr, bodyLeft + flare, bodyRight - flare, bottom, radius);
+            cr.lineTo(bodyLeft + flare, joinBottom);
+            cr.curveTo(bodyLeft + flare, middle, left, middle, left, joinTop);
+        } else {
+            roundedFloor(cr, left, right, bottom, radius);
+        }
         cr.lineTo(left, top + shoulder);
-        cr.curveTo(left, top + shoulder * (1 - k), shape.left + flare * k, top, shape.left, top);
+        cr.curveTo(left, top + shoulder * (1 - k), neckLeft + flare * k, top, neckLeft, top);
     } else {
-        cr.lineTo(left, top + radius);
-        cr.curveTo(left, top + radius * (1 - k), left + radius * (1 - k), top, left + radius, top);
+        if (shape.depth > 0)
+            tracePillBody(cr, shape);
+        else
+            roundedFloor(cr, shape.anchor.left, shape.anchor.right, bottom, radius);
+        const {left: edge, radius: anchorRadius} = shape.anchor;
+        cr.lineTo(edge, top + anchorRadius);
+        cr.curveTo(edge, top + anchorRadius * (1 - k),
+            edge + anchorRadius * (1 - k), top, edge + anchorRadius, top);
     }
     if (!notch || !open)
         cr.closePath();
@@ -200,9 +279,9 @@ export function paintShape(cr, shape, paint) {
         cr.stroke();
     }
 
-    const reflection = notch ? shape.flare : shape.radius;
+    const reflection = notch ? shape.flare : shape.anchor.radius;
     if (reflection > 0) {
-        const shine = new Cairo.LinearGradient(0, shape.top, 0, shape.top + (notch ? shape.shoulder : shape.radius));
+        const shine = new Cairo.LinearGradient(0, shape.top, 0, shape.top + (notch ? shape.shoulder : reflection));
         const strength = Math.max(notch ? 0.58 : 0.28, shape.spread);
         shine.addColorStopRGBA(0, ...paint.accent, 0);
         shine.addColorStopRGBA(0.55, ...paint.accent, strength);

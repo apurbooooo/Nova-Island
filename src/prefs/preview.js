@@ -232,7 +232,7 @@ export function createPreview(section, settings, window) {
     const refresh = () => {
         const alpha = collapsing ? Math.max(0, 1 - 3 * (1 - progress / collapsing)) : contentAlpha(progress);
         expanded.opacity = alpha;
-        compact.opacity = compactContentAlpha(progress);
+        compact.opacity = mode === IslandShape.PILL ? 1 : compactContentAlpha(progress);
         canvas.queue_draw();
     };
     const desktopSettings = Gtk.Settings.get_default();
@@ -377,7 +377,7 @@ export function createPreview(section, settings, window) {
         const notch = mode === IslandShape.NOTCH;
         const pillHeight = s(Math.min(layout['compact-height'], PANEL_HEIGHT - 4));
         compact.set_size_request(s(layout['compact-width']), pillHeight);
-        compact.margin_top = notch ? s(PANEL_HEIGHT) : Math.floor((s(PANEL_HEIGHT) - pillHeight) / 2);
+        compact.margin_top = notch ? 0 : Math.floor((s(PANEL_HEIGHT) - pillHeight) / 2);
         expanded.margin_top = notch ? 0 : s(PILL_CLEARANCE);
         tokensNow = t;
         scaleNow = scale;
@@ -448,7 +448,7 @@ export function createShapePicker(section, settings, window) {
             cr.rectangle(0, 0, width, panel);
             cr.fill();
             const notch = mode === IslandShape.NOTCH;
-            const compact = {x: (width - 76) / 2, y: notch ? panel : 1, width: 76, height: notch ? 22 : 14};
+            const compact = {x: (width - 76) / 2, y: notch ? 0 : 1, width: 76, height: notch ? 16 : 14};
             const paint = meniscusPaint(readAppearance(settings), buttons.get(mode).active ? 'focus' : null);
             paintShape(cr, shapeAt({mode, compact, expanded: compact, radius: 16, scale: 0.8}, 0), paint);
             cr.$dispose();
