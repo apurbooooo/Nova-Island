@@ -24,8 +24,7 @@ cd Nova-Island
 Run the installer from the repository root:
 
 ```bash
-chmod +x scripts/install.sh
-./scripts/install.sh
+bash scripts/install.sh
 ```
 
 The installer:
