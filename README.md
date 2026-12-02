@@ -95,8 +95,7 @@ The simplest route is to clone the repository and run the included installer. It
 \`\`\`bash
 git clone https://github.com/apurbooooo/Nova-Island.git
 cd Nova-Island
-chmod +x scripts/install.sh
-./scripts/install.sh
+bash scripts/install.sh
 \`\`\`
 
 On Wayland, **log out and back in** so GNOME Shell loads the newly installed JavaScript. Then enable NOVA and open its settings:
@@ -143,16 +142,17 @@ Scrollable areas, buttons, search fields and sliders keep their own input; wheel
 | [Architecture](docs/ARCHITECTURE.md) | Runtime boundaries, Shell integration, settings and module architecture. |
 | [Compatibility](docs/COMPATIBILITY.md) | GNOME 51 compatibility, test evidence and known unverified paths. |
 | [Roadmap](docs/ROADMAP.md) | Completed foundations and remaining verification work. |
+| [Testing](docs/TESTING.md) | Unit, battery, motion, scale and GNOME Shell test procedures. |
 | [License](LICENSE) | GNU General Public License, version 2 or later. |
 
 ## Development and tests
 
-NOVA's test suite includes pure GJS tests, mock D-Bus providers and isolated GNOME Shell 51.1 Wayland smoke tests. Start with the basic checks below; see [Compatibility](docs/COMPATIBILITY.md) and the test procedures later in this README for the full environment setup.
+NOVA's test suite includes pure GJS tests, mock D-Bus providers and isolated GNOME Shell 51.1 Wayland smoke tests. Start with the basic checks below; see the [Testing guide](docs/TESTING.md) for unit, Shell, battery, motion and screenshot procedures, and [Compatibility](docs/COMPATIBILITY.md) for recorded evidence and limitations.
 
 \`\`\`bash
 node --check extension.js
 node --check prefs.js
-find src tests -name '*.js' -exec node --check {} \\\\;
+find src tests -name '*.js' -exec node --check {} +
 glib-compile-schemas --strict --dry-run schemas
 gjs -m tests/battery.js
 gjs -m tests/meniscus.js
