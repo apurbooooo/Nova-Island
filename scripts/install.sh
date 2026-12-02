@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -Eeuo pipefail
 
-ROOT="$(cd -- "$(dirname -- "\${BASH_SOURCE[0]}")/.." && pwd)"
+ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
 UUID="nova-island@fromapurbo"
 SCHEMA_ID="org.gnome.shell.extensions.nova-island"
 
@@ -19,7 +19,7 @@ fi
 
 cd "$ROOT"
 
-tmp_dir="$(mktemp -d "\${TMPDIR:-/tmp}/nova-island-install.XXXXXX")"
+tmp_dir="$(mktemp -d "${TMPDIR:-/tmp}/nova-island-install.XXXXXX")"
 trap 'rm -rf "$tmp_dir"' EXIT
 
 schema_stage="$tmp_dir/schema-entry/schemas"
@@ -66,14 +66,14 @@ fi
 printf 'Installing %s...\n' "$UUID"
 gnome-extensions install --force "$bundle"
 
-data_home="\${XDG_DATA_HOME:-$HOME/.local/share}"
+data_home="${XDG_DATA_HOME:-$HOME/.local/share}"
 launcher="$ROOT/applications/nova-island-settings.desktop"
 if [[ -f "$launcher" ]]; then
   install -Dm644 "$launcher" "$data_home/applications/nova-island-settings.desktop"
 fi
 
 version="$(sed -n 's/^[[:space:]]*"version-name":[[:space:]]*"\([^"]*\)".*/\1/p' "$ROOT/metadata.json" | head -n 1)"
-printf '\nNOVA Island %s is installed.\n' "\${version:-from source}"
+printf '\nNOVA Island %s is installed.\n' "${version:-from source}"
 printf 'On Wayland, log out and back in to load updated extension code.\n'
 printf 'Then run:\n'
 printf '  gnome-extensions enable %s\n' "$UUID"
