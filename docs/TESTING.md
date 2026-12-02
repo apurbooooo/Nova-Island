@@ -6,7 +6,7 @@ NOVA has pure GJS tests and integration tests that run inside an isolated GNOME 
 
 Run these from the repository root:
 
-\`\`\`bash
+```bash
 node --check extension.js
 node --check prefs.js
 find src tests -name '*.js' -exec node --check {} +
@@ -19,39 +19,39 @@ gjs -m tests/meniscus.js
 gjs -m tests/battery.js
 gjs -m tests/productivity.js
 gjs -m tests/desktopTools.js
-\`\`\`
+```
 
 Some tests need a D-Bus session:
 
-\`\`\`bash
+```bash
 dbus-run-session -- gjs -m tests/media.js
-\`\`\`
+```
 
 ## Battery tests
 
-- \`gjs -m tests/battery.js\` covers battery states, colour interpolation, ring drawing and geometry.
-- \`tests/batterySmoke.js\` runs against a mock UPower DisplayDevice on the test session bus. Set \`NOVA_UPOWER_BUS=session\` in the environment passed to \`dbus-run-session\`.
+- `gjs -m tests/battery.js` covers battery states, colour interpolation, ring drawing and geometry.
+- `tests/batterySmoke.js` runs against a mock UPower DisplayDevice on the test session bus. Set `NOVA_UPOWER_BUS=session` in the environment passed to `dbus-run-session`.
 - It covers charging, pending charge, discharging, fully charged, unknown/no battery, plug/unplug transitions, interrupted animation, both Island shapes, reduced motion, settings, service loss and teardown.
-- \`NOVA_SCALES\` selects monitor scales. A 2× virtual monitor needs 2560×1440.
+- `NOVA_SCALES` selects monitor scales. A 2× virtual monitor needs 2560×1440.
 
 Example:
 
-\`\`\`bash
+```bash
 NOVA_UPOWER_BUS=session dbus-run-session -- gjs -m tests/batterySmoke.js
-\`\`\`
+```
 
 ## Meniscus, motion and shape tests
 
-\`\`\`bash
+```bash
 gjs -m tests/meniscus.js
-\`\`\`
+```
 
 Run the following from a GNOME Shell test session:
 
-- \`tests/motionSmoke.js\` — expansion, reversal, ripple, module switching, dock indicator and reduced motion.
-- \`tests/scaleBoundarySmoke.js\` — Pill and Notch geometry, maximized-window clearance, pointer travel, shape switching and scale boundaries.
-- \`tests/studioPreviewSmoke.js\` — GTK shape picker, persistence and preview.
-- \`tests/compactScrollSmoke.js\` — wheel navigation and module order.
+- `tests/motionSmoke.js` — expansion, reversal, ripple, module switching, dock indicator and reduced motion.
+- `tests/scaleBoundarySmoke.js` — Pill and Notch geometry, maximized-window clearance, pointer travel, shape switching and scale boundaries.
+- `tests/studioPreviewSmoke.js` — GTK shape picker, persistence and preview.
+- `tests/compactScrollSmoke.js` — wheel navigation and module order.
 
 ## Headless GNOME Shell smoke test
 
@@ -64,19 +64,19 @@ The exact environment depends on the installed GNOME Shell test tool. The projec
 - A packaged extension
 - A background image installed on the host
 
-The standard entry point is \`tests/smoke.js\`. Other Shell suites include \`batterySmoke.js\`, \`mediaSmoke.js\`, \`notificationsSmoke.js\`, \`productivitySmoke.js\`, \`desktopToolsSmoke.js\`, \`motionSmoke.js\`, \`scaleBoundarySmoke.js\` and \`studioPreviewSmoke.js\`.
+The standard entry point is `tests/smoke.js`. Other Shell suites include `batterySmoke.js`, `mediaSmoke.js`, `notificationsSmoke.js`, `productivitySmoke.js`, `desktopToolsSmoke.js`, `motionSmoke.js`, `scaleBoundarySmoke.js` and `studioPreviewSmoke.js`.
 
 ## Screenshot and motion captures
 
-Set \`NOVA_TEST_SCREENSHOTS\` to an existing output directory.
+Set `NOVA_TEST_SCREENSHOTS` to an existing output directory.
 
-- \`tests/mediaShots.js\` captures Media, artwork accent transitions and Lyrics.
-- \`tests/studioWindowSmoke.js\` captures each real GTK preferences page.
-- \`tests/motionFrames.js\` records expand, switch, collapse and reversal frames.
-- \`tests/designShots.js\` captures the redesigned modules.
-- \`tests/batterySmoke.js\` captures battery states and plug-in animation frames.
+- `tests/mediaShots.js` captures Media, artwork accent transitions and Lyrics.
+- `tests/studioWindowSmoke.js` captures each real GTK preferences page.
+- `tests/motionFrames.js` records expand, switch, collapse and reversal frames.
+- `tests/designShots.js` captures the redesigned modules.
+- `tests/batterySmoke.js` captures battery states and plug-in animation frames.
 
-Some capture scripts accept \`NOVA_TEST_MODULES\` to restrict the selected modules. Check each test's source for the exact environment options.
+Some capture scripts accept `NOVA_TEST_MODULES` to restrict the selected modules. Check each test's source for the exact environment options.
 
 ## Font tests
 
