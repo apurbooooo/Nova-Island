@@ -534,7 +534,7 @@ export function createProductivityWidget(lifecycle, onChanged, settings) {
     });
     tabs.select(selected);
     updateCompact();
-    return {compact, expanded, configure, fit: {minWidth: 456, maxHeight: 580},
+    return {compact, expanded, configure, fit: {minWidth: 600, maxHeight: 580},
         get focusActive() { return focusActive(); },
         describe: () => compactText.text, applyTheme() {}};
 }

@@ -27,7 +27,7 @@ function actionCard({name, iconName, title, body, tint, callback}) {
 
 export function createScreenshotWidget(lifecycle, onChanged, settings) {
     const view = toolView('screenshot', _('Screenshot Studio'), {subtitle: _('Uses GNOME’s native capture tools'),
-        fit: {minWidth: 456, maxHeight: 460}});
+        fit: {minWidth: 600, maxHeight: 460}});
     const actions = box({style_class: 'nova-shot-actions', x_expand: true});
     view.content.add_child(actions);
     const result = card('', false, {x_expand: true, style: 'spacing: 12px;'});
