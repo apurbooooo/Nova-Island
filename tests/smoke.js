@@ -383,13 +383,14 @@ export async function run() {
     const [panelX, panelY] = Main.panel.get_transformed_position();
     assert(Math.abs(preview.x - Math.round(panelX + (Main.panel.width - expandedWidth) / 2 + 38)) <= 1,
         'Preview horizontal offset ignored');
-    assert(preview.y === Math.round(panelY + Main.panel.height + 20), 'Preview panel gap ignored');
+    // Meniscus: the body hangs from the panel line; top-offset only spaces the floating pill.
+    assert(preview.y === Math.round(panelY + Main.panel.height), 'Preview must hang from the panel line');
 
     const panelStyle = Main.panel.get_style();
     try {
         Main.panel.set_style('height: 56px;');
         await waitFor(() => island.height === 42, 'compact height after panel theme change');
-        await waitFor(() => preview.y === Math.round(panelY + Main.panel.height + 20),
+        await waitFor(() => preview.y === Math.round(panelY + Main.panel.height),
             'preview re-anchored after theme change');
         assertCenteredInPanel(island);
     } finally {
@@ -467,8 +468,10 @@ async function checkStudio(manager, settings) {
     const {THEMES} = await import(extension.dir.get_child('src/shared/studio.js').get_uri());
     writeSettings(settings, [['theme', 'aurora'], ...Object.entries(THEMES.aurora[1]),
         ['clock-font-size', 17], ['content-alignment', 'end']]);
-    await waitFor(() => island.style.includes('20, 38, 50') && preview.style.includes('0.55'),
-        'theme propagation to both Shell surfaces');
+    // The pill carries the theme inline; the expanded surface is drawn by the
+    // Meniscus layer from the same tokens, so the preview itself stays clear.
+    await waitFor(() => island.style.includes('20, 38, 50') && island.style.includes('0.55') &&
+        preview.style.includes('background-color: transparent'), 'theme propagation to both Shell surfaces');
     const compact = island.get_child().get_children().find(child => child.has_style_class_name?.('nova-island-compact'));
     assert(compact.x_align === Clutter.ActorAlign.END && compact.get_last_child().style.includes('17px'),
         'Clock alignment or type size did not update live');

@@ -38,19 +38,56 @@ Overview, primary-monitor fullscreen, and session modes without windows close th
 
 ## Design tokens
 
-The Shell stylesheet exposes reusable St classes for the glass surface, compact and expanded content spacing, and three text roles. The Shell theme manager applies the shared palette and validated appearance values. GTK previews consume the same tokens in the preferences process.
+NOVA has one design system shared by the Shell and the preferences process. `src/shared/tokens.js` is process-independent and defines the fixed scales. `src/shared/studio.js` holds the user-editable theme tokens (GSettings) and resolves the glass surface once with `surfacePaint()`, which `surfaceStyle()` emits as St CSS for the Shell or GTK CSS for the Customization Studio. St CSS has no variables, so `stylesheet.css` repeats the literal values; `tests/designTokens.js` fails when a font size, weight, radius, spacing, ink or fill alpha, status tone, or focus ring leaves its scale, when a rule declares more than one box-shadow (St draws one), or when a selector redeclares a property with a different value.
 
-| Role | Token |
-| --- | --- |
-| Surface | `.nova-island` supplies the fully rounded panel shape and compact shadow. `.nova-island-popover` supplies the 24 px radius and soft shadow. Both use a 1 px cool-toned border and a fill of RGB 9, 11, 17 at 94% opacity by default. Color, border geometry, opacity, and shadow are editable. |
-| Accent and focus | `.nova-island-dot` uses the periwinkle accent. The pinned and focus states increase border contrast. |
-| Spacing | `.nova-island-compact` uses a 9 px gap and 1 × 14 px padding. `.nova-island-preview` uses a 6 px gap and 10 × 20 px padding. |
-| Type | `.nova-island-time`, `.nova-island-preview-time`, and `.nova-island-preview-date` define compact, display, and supporting type respectively. |
-| Motion | The defaults are a 340 ms expansion, 250 ms collapse, and 230 ms content fade. Presets change easing and geometry amplitude. Transition generations guard against stale completion callbacks. |
+| Layer | Source | Values |
+| --- | --- | --- |
+| Glass surface | Theme tokens, `surfacePaint()`, `meniscusPaint()` | Meniscus (default): deep-ocean glass `#0a1824`, pearl text `#ecf6f6`, cyan accent `#73e8dd`, indigo ambient `#565ca4`. The pill is styled inline (`themeManager.applyAppearance()`) with its lower edge squared and open; the Meniscus flare and body are drawn by `MeniscusLayer` from the same tokens. Ambient light: the top edge takes 10 % of the accent and the floor 22 % deep blue (`#0b3a6e`). |
+| Emphasis | `themeManager.Emphasis` | Strongest first: focus (full accent edge, 45 % accent halo), pinned (60 % accent edge, soft glow), active/open (40 % accent edge), hover (lifted border, ambient accent glow). The glow replaces the pill's drop shadow because St draws one box-shadow. |
+| Ink | `INK` | Alpha over RGB 235, 240, 255: strong 0.94, secondary 0.64, tertiary 0.46, disabled 0.3. Primary text inherits the theme text color. |
+| Fill and stroke | `FILL`, `STROKE` | Surfaces: rest 0.06 → hover 0.1 → pressed 0.14. Controls: 0.08 → 0.12 → 0.16. Strokes 0.06, 0.1, 0.18. |
+| Accent | `kit.js` | `bindAccentFill()` for primary buttons, active tiles, today and play (ink chosen by WCAG contrast, ink-colored focus ring, neutral when insensitive). `selectedStyle()` for selected dock items and segments; `tintStyle()` for badges and accent chips. |
+| Status | `TONES`, `CYAN` | success, warning, danger, info, violet, rose, amber for state, never decoration. Cyan (`#73e8dd`) is the identity's second hue, used for the ripple and the Meniscus reflection. Media can take its accent from the artwork (`artworkAccent()`: artwork hue, fixed light range, theme accent for grey art), controlled by `media-artwork-accent`. |
+| Focus | stylesheet | Every focusable control uses `inset 0 0 0 1.5px rgba(255, 255, 255, 0.55)`. |
+| Radius | `RADIUS` | 2, 6, 8, 10, 12 (controls), 16 (cards), 20, 24, pill. Nested radii subtract their parent's padding. |
+| Type | `TYPE_SCALE`, `TYPE`, stylesheet | Inter for interface text, Space Grotesk for the clock and headings (both bundled in `fonts/` under the OFL, installed only on request; Cantarell/sans-serif fallbacks). 10 overline · 11 caption · 12 label · 13 body · 14 compact · 15 title · 20 headline · 24 metric · 28 · 32 · 46 · 58 display; weights 300–700. |
+| Spacing | `SPACE` | 0, 1, 2, 4, 6, 8, 10, 12, 14, 16, 20, 24, 28. |
+| Motion | `animationEngine.js`, Motion page | See *Liquid motion* below. Micro-interactions 120–160 ms via St `transition-duration`. |
+
+### Meniscus silhouette and motion
+
+The island is one continuous surface. Its signature is where the pill meets the expanded body: the pill's top edge stays on the panel and its sides flare concavely into the panel's bottom edge (10 px up the sides, 4 px out, clear of the calendar button), so the junction is recognizable at rest and with motion off. At rest nothing is drawn below the panel line, and the drawing surface itself ends there (`extent(..., compactOnly)`), so the compact island cannot cover window content; `tests/scaleBoundarySmoke.js` proves this by comparing the pixels below the panel with and without the layer. As the island opens, two shoulders spread from the flare and the body hangs from them. A short cyan reflection catches the right shoulder.
+
+`src/shared/meniscus.js` is process-independent geometry and a Cairo painter used by both the Shell and the Studio. One progress value `u` (0 compact, 1 settled) describes every shape, so any interrupted motion reverses from the shape on screen. `src/shell/meniscusLayer.js` draws it on one non-reactive `St.DrawingArea` beneath the preview in `uiGroup`: panel controls beside the pill (the GNOME calendar shortcut) keep receiving input, and the flare continues the pill to the panel line with no seam (the fill is opaque through the shoulders so the panel/wallpaper backdrop difference cannot show). The preview actor itself paints nothing; its content starts 28 px (`CONTENT_TOP`) below the panel line, where the shoulders have cleared the content box.
+
+| Interaction | Technique | Timing (defaults) |
+| --- | --- | --- |
+| Expand | The preview takes its final box at once (no per-frame relayout); the layer animates `u` linearly in time on a `Clutter.Timeline` and repaints. Width (spread) leads and height (depth) follows, both with continuous velocity: shoulders begin to open by 70 ms, content is readable by 175 ms, the surface settles at 280 ms. Content fades in from 42 % of the duration and rows rise in a 35 ms stagger. | 280 ms |
+| Collapse | Controls recede in the first third, then the body draws back into the pill. | 180 ms |
+| Reversal | Expanding during a collapse (or the reverse) starts from the current `u`, with the duration scaled to the remaining distance. | — |
+| Content resize | The preview eases its box (width leads); the silhouette follows its notify signals. | ≤ 260 ms |
+| Module switch | Incoming view fades in and slides 16 px from the dock direction, rows stagger in; outgoing view hides at once. | 180 ms |
+| Dock rail | Glyphs sit on the glass beneath the content; a 2 px accent rule travels under the selected glyph and stretches between tabs (`translation_x`/`scale_x`, no relayout). | 220 ms |
+| Clock | Each character of the expanded time is its own cell in a clipped row; only a cell whose character changes rises into place. | 140 ms |
+| Artwork | While Media is open the reflection and floor light take the artwork accent, mixed from the previous colour; the title is not animated. | 480 ms |
+| Notification arrival | A new notification borrows the compact slot (its source only, never its title) for the peek duration, then returns it to the previous activity. Selections, playback, timers and pin state are untouched. | peek duration |
+| Activation ripple | A cyan disc spreads and fades inside the clipped pill, then is destroyed. | 460 ms |
+
+With GNOME's reduced motion or animations off, or NOVA's Reduce motion, every interaction applies its settled state immediately: the focus outline, selected module and active lyric are kept, and no ripple is created. The Fade motion style shows the settled silhouette and fades the content only.
+
+Performance: shapes are drawn on the CPU by Cairo. A full-surface frame measured 4.8 ms at 1x and 8.2 ms at 2x (520×380 logical) in `gjs` on the development machine; radial gradients were replaced with linear ones after measuring them at roughly 20 times the cost. Repaints happen only while `u` or the accent changes. Live backdrop blur (`Shell.BlurEffect`) is not enabled: it has not been measured on GNOME 51 and would add a per-frame compositor pass behind the body. True liquid distortion (displacement or metaball shaders) is not implemented. `tests/meniscus.js` checks the geometry and timing without a Shell; `tests/motionSmoke.js` checks expansion, both-direction reversal, fast clicking, calendar reachability and reduced motion in a real Shell; `tests/motionFrames.js` records frame sequences.
+
+### Native notification banners
+
+The preview and Meniscus drawing layer sit above the panel and below Shell 51's MessageTray. NOVA restacks its own actors when mounted. Shell retains ownership of banner timing, actions, dismissal, DND and the calendar. The notification smoke test checks sibling order and banner picking.
+
+Artwork is sampled once into a 36 pixel Cairo surface and painted through the shared silhouette clip. A vertical alpha mask blends it into the glass. One 480 ms timeline interpolates the artwork, edge reflection and media control colours. Interruptions start from the current blend. Reduced motion applies the target immediately.
+
+The Customization Studio preview is a GTK approximation, labelled as such. It draws the desktop, top bar and Meniscus silhouette with the same `meniscus.js` painter on a `Gtk.DrawingArea`, switches between Compact and Expanded, and replays the expand/collapse choreography with the Motion settings (immediately when reduced motion is on). It renders the compact pill and the expanded Clock module at 100 % (scaled down uniformly only when the configured width exceeds the stage), using the same `surfacePaint()`, type metrics, chip row, dock geometry, content alignment, clock font and the GNOME 12/24-hour clock format. The dock lists the modules that are enabled for the expanded view; Media is omitted because it only appears while a player runs. Theme scale, panel height, wallpaper and font rendering remain GNOME Shell's.
 
 ## Settings and presets
 
-The existing settings schema and path are retained. The preferences process binds controls to GSettings and renders an isolated GTK sample. The Shell process reads the same keys through `SettingsManager`. Built-in themes share one token table. Applying a theme or preset batches writes and validates the data first. The version 1 JSON preset stores editable keys. Saved preset lists and the last manually selected player are local state.
+The existing settings schema and path are retained. The preferences process binds controls to GSettings and renders an isolated GTK sample. The Shell process reads the same keys through `SettingsManager`. Built-in themes share one token table. Applying a theme or preset batches writes and validates the data first. The version 1 JSON preset stores editable keys. Saved preset lists and the last manually selected player are local state. Meniscus is the default theme and schema default; explicitly saved values are never rewritten. `activeTheme()` names a theme only when its colours are actually in effect, so an older saved `nova-dark` whose colours differ (from 0.5, 0.6 or hand edits) shows as Custom with a note in the Studio until the user picks a theme.
 
 | New settings | GSettings keys |
 | --- | --- |

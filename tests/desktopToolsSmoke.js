@@ -119,6 +119,7 @@ export async function run() {
         await sleep(150);
         assert(geometry() === bounds && preview().mapped, 'missing readings shifted the System Monitor');
         await waitFor(() => sample >= 3 && summary.text.includes('GPU 60%'), 'sensor recovery');
+        await sleep(150);
         assert(geometry() === bounds, 'recovering readings shifted the System Monitor');
     } finally {
         SystemMonitor.prototype.sample = originalSample;

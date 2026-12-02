@@ -25,7 +25,7 @@
     <key name="top-offset" type="i">
       <range min="0" max="120"/>
       <default>8</default>
-      <summary>Gap between the panel and the preview in logical pixels</summary>
+      <summary>Gap between the panel and the floating pill in logical pixels</summary>
     </key>
     <key name="horizontal-offset" type="i">
       <range min="-600" max="600"/>
@@ -57,7 +57,7 @@
     </key>
     <key name="border-radius" type="i">
       <range min="0" max="64"/>
-      <default>24</default>
+      <default>30</default>
       <summary>Border radius</summary>
     </key>
     <key name="border-thickness" type="i">
@@ -67,17 +67,17 @@
     </key>
     <key name="border-opacity" type="i">
       <range min="0" max="100"/>
-      <default>36</default>
+      <default>22</default>
       <summary>Border opacity</summary>
     </key>
     <key name="shadow-intensity" type="i">
       <range min="0" max="100"/>
-      <default>42</default>
+      <default>55</default>
       <summary>Shadow intensity</summary>
     </key>
     <key name="shadow-blur" type="i">
       <range min="0" max="48"/>
-      <default>22</default>
+      <default>30</default>
       <summary>Shadow blur</summary>
     </key>
     <key name="shadow-spread" type="i">
@@ -86,23 +86,23 @@
       <summary>Shadow spread</summary>
     </key>
     <key name="surface-color" type="s">
-      <default>'#090b11'</default>
+      <default>'#0a1824'</default>
       <summary>Surface color</summary>
     </key>
     <key name="border-color" type="s">
-      <default>'#bfcef0'</default>
+      <default>'#cfe9ea'</default>
       <summary>Border color</summary>
     </key>
     <key name="accent-color" type="s">
-      <default>'#bdceff'</default>
+      <default>'#73e8dd'</default>
       <summary>Accent color</summary>
     </key>
     <key name="text-color" type="s">
-      <default>'#f3f5fc'</default>
+      <default>'#ecf6f6'</default>
       <summary>Text color</summary>
     </key>
     <key name="secondary-text-color" type="s">
-      <default>'#b2bcd6'</default>
+      <default>'#9fbcc2'</default>
       <summary>Secondary text color</summary>
     </key>
     <key name="clock-font" type="s">
@@ -141,17 +141,17 @@
     </key>
     <key name="expand-duration" type="i">
       <range min="0" max="1200"/>
-      <default>340</default>
+      <default>280</default>
       <summary>Expand duration</summary>
     </key>
     <key name="collapse-duration" type="i">
       <range min="0" max="1200"/>
-      <default>250</default>
+      <default>180</default>
       <summary>Collapse duration</summary>
     </key>
     <key name="content-fade-duration" type="i">
       <range min="0" max="1200"/>
-      <default>230</default>
+      <default>180</default>
       <summary>Content fade duration</summary>
     </key>
     <key name="animation-intensity" type="i">
@@ -179,6 +179,7 @@
     </key>
     <key name="theme" type="s">
       <choices>
+        <choice value="meniscus"/>
         <choice value="nova-dark"/>
         <choice value="midnight"/>
         <choice value="frosted"/>
@@ -186,7 +187,7 @@
         <choice value="aurora"/>
         <choice value="custom"/>
       </choices>
-      <default>'nova-dark'</default>
+      <default>'meniscus'</default>
       <summary>Theme</summary>
     </key>
     <key name="saved-presets" type="s">
@@ -291,6 +292,11 @@
     </key>
     <key name="media-artwork-cache" type="b"><default>true</default></key>
     <key name="media-animations" type="b"><default>true</default></key>
+    <key name="media-artwork-accent" type="b">
+      <default>true</default>
+      <summary>Artwork accent</summary>
+      <description>Tint the media controls with a color taken from the current artwork.</description>
+    </key>
     <key name="media-visualizer" type="b">
       <default>true</default>
       <summary>Media visualizer</summary>

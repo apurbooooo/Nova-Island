@@ -6,45 +6,16 @@ import GLib from 'gi://GLib';
 import Pango from 'gi://Pango';
 import St from 'gi://St';
 
+import {artworkSurface} from '../mediaGlass.js';
 import {KaraokeView} from './karaoke.js';
 import {ArtworkManager} from '../../media/artwork.js';
 import {LyricsProvider} from '../../media/lyrics.js';
 import {MediaManager} from '../../media/mpris.js';
 import {motionEnabled} from '../animationEngine.js';
-import {hexToRgb, inkFor, rgbaCss} from '../ui/kit.js';
-
-Gio._promisify(Gio.File.prototype, 'replace_contents_bytes_async', 'replace_contents_finish');
+import {bindAccentFill, hexToRgb, inkFor, rgbaCss} from '../ui/kit.js';
+import {INK, artworkAccent} from '../../shared/tokens.js';
 
 const SECOND = 1000000;
-const BACKDROP_DIR = GLib.build_filenamev([GLib.get_user_runtime_dir(), 'nova-island-backdrops']);
-const BACKDROP_SAMPLE_SIZE = 36;
-
-// Downsample once per cover and enlarge smoothly so both views can reuse the same soft artwork.
-async function writeBackdrop(pixbuf, key, cancellable) {
-    const path = GLib.build_filenamev([BACKDROP_DIR,
-        `${GLib.compute_checksum_for_string(GLib.ChecksumType.MD5, key, -1)}-${BACKDROP_SAMPLE_SIZE}.png`]);
-    if (GLib.file_test(path, GLib.FileTest.EXISTS))
-        return path;
-    const scale = BACKDROP_SAMPLE_SIZE / Math.max(pixbuf.width, pixbuf.height);
-    const width = Math.max(1, Math.round(pixbuf.width * scale));
-    const height = Math.max(1, Math.round(pixbuf.height * scale));
-    const tiny = pixbuf.scale_simple(width, height, GdkPixbuf.InterpType.BILINEAR);
-    const pixels = tiny.get_pixels();
-    for (let y = 0; y < height; y++) {
-        for (let x = 0; x < width; x++) {
-            const offset = y * tiny.rowstride + x * tiny.n_channels;
-            for (let channel = 0; channel < 3; channel++)
-                pixels[offset + channel] = Math.round(pixels[offset + channel] * 0.58);
-        }
-    }
-    const dark = GdkPixbuf.Pixbuf.new_from_bytes(new GLib.Bytes(pixels), GdkPixbuf.Colorspace.RGB,
-        tiny.has_alpha, 8, width, height, tiny.rowstride);
-    const [, buffer] = dark.scale_simple(width * 4, height * 4, GdkPixbuf.InterpType.BILINEAR).save_to_bufferv('png', [], []);
-    GLib.mkdir_with_parents(BACKDROP_DIR, 0o700);
-    await Gio.File.new_for_path(path).replace_contents_bytes_async(new GLib.Bytes(buffer), null, false,
-        Gio.FileCreateFlags.PRIVATE | Gio.FileCreateFlags.REPLACE_DESTINATION, cancellable);
-    return path;
-}
 const row = style_class => new St.BoxLayout({style_class});
 const column = style_class => new St.BoxLayout({style_class, orientation: Clutter.Orientation.VERTICAL});
 const label = (name, style_class, text = '') => {
@@ -82,6 +53,21 @@ function setArtwork(cover, content) {
         cover.image.remove_style_class_name('nova-artwork-loaded');
 }
 
+// Mean color of a cover, sampled from an 8×8 downscale.
+function averageColor(pixbuf) {
+    const small = pixbuf.scale_simple(8, 8, GdkPixbuf.InterpType.BILINEAR);
+    const data = small.read_pixel_bytes().get_data();
+    const sum = [0, 0, 0];
+    for (let y = 0; y < 8; y++) {
+        for (let x = 0; x < 8; x++) {
+            const offset = y * small.rowstride + x * small.n_channels;
+            for (let channel = 0; channel < 3; channel++)
+                sum[channel] += data[offset + channel];
+        }
+    }
+    return sum.map(value => value / 64);
+}
+
 function createVisualizer(name, count) {
     const actor = row('nova-visualizer');
     actor.name = name;
@@ -108,19 +94,8 @@ export function createMediaWidget(lifecycle, onChanged, settings) {
 
     const expanded = column('nova-media-expanded');
     expanded.x_expand = expanded.y_expand = true;
-    // Player and lyrics share one atmosphere: two crossfading blurred-artwork
-    // layers under a dark scrim, behind the existing foreground column.
-    const surface = new St.Widget({name: 'nova-media-surface', layout_manager: new Clutter.BinLayout(),
-        x_expand: true, y_expand: true});
-    const backdrops = [0, 1].map(() => new St.Widget({style_class: 'nova-media-backdrop',
-        x_expand: true, y_expand: true, opacity: 0}));
-    const scrim = new St.Widget({style_class: 'nova-media-scrim', x_expand: true, y_expand: true});
-    [...backdrops, scrim, expanded].forEach(child => surface.add_child(child));
-    let backdropRadius = '';
-    let backdropFront = 0;
-    let backdropKey;
-    let backdropJob;
-    const backdropImages = ['', ''];
+    expanded.name = 'nova-media-surface';
+    let backdrop = null;
     expanded.y_align = Clutter.ActorAlign.FILL;
     expanded.x_align = Clutter.ActorAlign.FILL;
     const header = row('nova-media-header');
@@ -199,6 +174,13 @@ export function createMediaWidget(lifecycle, onChanged, settings) {
     const back = makeControl('seek-back', 'Seek back 10 seconds', 'media-seek-backward-symbolic', -10 * SECOND);
     const play = makeControl('toggle', 'Play', 'media-playback-start-symbolic');
     play.add_style_class_name('nova-media-play');
+    // Theme accent, or the artwork's accent while art is shown and allowed.
+    let themeTokens = null;
+    let artAccent = null;
+    const mediaAccent = () => (settings.get('media-artwork-accent', true) && artAccent) ||
+        themeTokens?.['accent-color'] || null;
+    let displayedAccent = null;
+    const repaintPlay = bindAccentFill(play, () => true, () => displayedAccent);
     const forward = makeControl('seek-forward', 'Seek forward 10 seconds', 'media-seek-forward-symbolic', 10 * SECOND);
     const next = makeControl('next', 'Next track', 'media-skip-forward-symbolic');
     const repeat = makeControl('repeat', 'Change repeat mode', 'media-playlist-repeat-symbolic');
@@ -358,7 +340,7 @@ export function createMediaWidget(lifecycle, onChanged, settings) {
         compactVisualizer.actor.visible = showVisualizer;
         lyricsVisualizer.actor.visible = showVisualizer;
         miniStatus.visible = !showVisualizer;
-        const animate = showVisualizer && (compact.mapped || (surface.mapped && showLyrics)) &&
+        const animate = showVisualizer && (compact.mapped || (expanded.mapped && showLyrics)) &&
             settings.get('media-animations', true) && motionEnabled(settings) &&
             settings.get('visualizer-intensity', 65) > 0;
         if (animate && !visualizerSource) {
@@ -455,16 +437,20 @@ export function createMediaWidget(lifecycle, onChanged, settings) {
         artKey = key;
         coverJob?.cancel();
         covers.forEach(cover => setArtwork(cover, null));
-        // Unmapping only pauses loading; keep the backdrop until the track has none.
-        if (!enabled || !track.artwork)
-            showBackdrop(null, null);
-        if (!uri)
+        if (!uri) {
+            if (!enabled || !track.artwork)
+                setArt(null);
             return;
+        }
         const job = new Gio.Cancellable();
         coverJob = job;
         artwork.load(uri, allowRemote, job, artKey).then(pixbuf => {
-            if (!pixbuf || job.is_cancelled() || destroyed)
+            if (job.is_cancelled() || destroyed)
                 return;
+            if (!pixbuf) {
+                setArt(null);
+                return;
+            }
             try {
                 const content = St.ImageContent.new_with_preferred_size(pixbuf.width, pixbuf.height);
                 const context = global.stage.get_context().get_backend().get_cogl_context();
@@ -472,7 +458,7 @@ export function createMediaWidget(lifecycle, onChanged, settings) {
                 if (content.set_bytes(context, pixbuf.read_pixel_bytes(), format,
                     pixbuf.width, pixbuf.height, pixbuf.rowstride)) {
                     covers.forEach(cover => setArtwork(cover, content));
-                    updateBackdrop(pixbuf, key);
+                    setArt(pixbuf);
                     if (settings.get('media-animations', true) && motionEnabled(settings)) {
                         for (const cover of covers) {
                             cover.image.opacity = 145;
@@ -480,47 +466,13 @@ export function createMediaWidget(lifecycle, onChanged, settings) {
                         }
                     }
                 } else {
+                    setArt(null);
                     console.warn('[NOVA Island] Artwork texture upload was rejected');
                 }
             } catch (error) {
+                setArt(null);
                 console.warn(`[NOVA Island] Artwork texture upload: ${error.message}`);
             }
-        });
-    }
-
-    function showBackdrop(path, key) {
-        if (key === backdropKey)
-            return;
-        backdropKey = key;
-        const previous = backdrops[backdropFront];
-        backdropFront = 1 - backdropFront;
-        const next = backdrops[backdropFront];
-        backdropImages[backdropFront] = path ? ` background-image: url("file://${path}"); background-size: cover;` : '';
-        next.style = backdropRadius + backdropImages[backdropFront];
-        const animate = surface.mapped && settings.get('media-animations', true) && motionEnabled(settings);
-        for (const [actor, opacity] of [[previous, 0], [next, path ? 255 : 0]]) {
-            actor.remove_all_transitions();
-            if (animate)
-                actor.ease({opacity, duration: 420, mode: Clutter.AnimationMode.EASE_OUT_QUAD});
-            else
-                actor.opacity = opacity;
-        }
-        // The outgoing layer sits on top while it fades, so the change never flashes.
-        surface.set_child_above_sibling(previous, next);
-    }
-
-    function updateBackdrop(pixbuf, key) {
-        if (key === backdropKey)
-            return;
-        backdropJob?.cancel();
-        const job = new Gio.Cancellable();
-        backdropJob = job;
-        writeBackdrop(pixbuf, key, job).then(path => {
-            if (!job.is_cancelled() && !destroyed && key === artKey)
-                showBackdrop(path, key);
-        }).catch(error => {
-            if (!job.is_cancelled())
-                console.warn(`[NOVA Island] Artwork backdrop: ${error.message}`);
         });
     }
 
@@ -606,7 +558,7 @@ export function createMediaWidget(lifecycle, onChanged, settings) {
         updateTimers();
     }
 
-    for (const actor of [compact, surface]) {
+    for (const actor of [compact, expanded]) {
         lifecycle.connect(actor, 'notify::mapped', () => {
             updateTimers();
             updateArtwork();
@@ -624,16 +576,7 @@ export function createMediaWidget(lifecycle, onChanged, settings) {
         destroyed = true;
         manager?.destroy();
         coverJob?.cancel();
-        backdropJob?.cancel();
         lyricsJob?.cancel();
-        try {
-            const dir = Gio.File.new_for_path(BACKDROP_DIR);
-            const files = dir.enumerate_children('standard::name', Gio.FileQueryInfoFlags.NOFOLLOW_SYMLINKS, null);
-            for (let info; (info = files.next_file(null));)
-                dir.get_child(info.get_name()).delete(null);
-        } catch {
-            // Nothing was written this session.
-        }
         artwork.destroy();
         lyrics.destroy();
         if (refreshSource)
@@ -643,9 +586,36 @@ export function createMediaWidget(lifecycle, onChanged, settings) {
     });
     configure();
 
+    function paintAccent(accent = displayedAccent) {
+        if (!accent)
+            return;
+        displayedAccent = accent;
+        artist.style = `color: ${accent}; font-size: ${settings.get('media-artist-size', 15)}px;`;
+        liveDot.style = `background-color: ${accent};`;
+        lyricToggle.style = `border-color: ${rgbaCss(accent, 0.45)}; color: ${accent};`;
+        lyricBadge.style = `background-color: ${accent}; color: ${inkFor(accent)};`;
+        lyricsSync.style = `color: ${accent};`;
+        progressColor = hexToRgb(accent);
+        if (progress.mapped)
+            progress.queue_repaint();
+        visualizers.flatMap(({bars}) => bars).forEach(actor => (actor.style = `background-color: ${accent};`));
+        repaintPlay();
+    }
+
+    function setArt(pixbuf) {
+        if (!pixbuf && !backdrop)
+            return;
+        backdrop = pixbuf ? artworkSurface(pixbuf) : null;
+        artAccent = pixbuf ? artworkAccent(averageColor(pixbuf)) : null;
+        onChanged(false);
+    }
+
     return {
-        compact, expanded: surface, configure,
+        compact, expanded, configure, fillWidth: true,
+        paintAccent,
+        get backdrop() { return backdrop; },
         get lyricsOpen() { return showLyrics; },
+        get accent() { return mediaAccent(); },
         get available() {
             return Boolean(active);
         },
@@ -656,38 +626,21 @@ export function createMediaWidget(lifecycle, onChanged, settings) {
             return `${track.title || active?.identity || 'Media Player'} · ${active?.status ?? 'Stopped'}`;
         },
         applyTheme(tokens, alignment) {
+            themeTokens = tokens;
             compact.style = `spacing: ${Math.min(8, tokens['compact-spacing'])}px;`;
             expanded.style = `spacing: ${tokens['expanded-spacing']}px;`;
             for (const secondary of [album, elapsed, duration])
                 secondary.style = `color: ${tokens['secondary-text-color']};`;
-            playerName.style = `color: ${rgbaCss(tokens['text-color'], 0.62)};`;
-            artist.style = `color: ${tokens['accent-color']};`;
-            liveDot.style = `background-color: ${tokens['accent-color']};`;
-            play.style = `background-color: ${tokens['accent-color']}; color: ${inkFor(tokens['accent-color'])};`;
-            const accent = tokens['accent-color'];
-            lyricToggle.style = `border-color: ${rgbaCss(accent, 0.45)}; color: ${accent};`;
-            lyricBadge.style = `background-color: ${accent}; color: ${inkFor(accent)};`;
-            lyricsSync.style = `color: ${accent};`;
+            playerName.style = `color: ${rgbaCss(tokens['text-color'], INK.secondary)};`;
+            paintAccent();
             lyricStatus.style = `color: ${tokens['secondary-text-color']};`;
             // Beside artwork text reads best start-aligned; stacked follows the setting.
             const stacked = settings.get('media-expanded-layout', 'wide') === 'stacked';
             for (const actor of [title, artist, album])
                 actor.x_align = stacked ? alignment : Clutter.ActorAlign.START;
             title.style = `font-size: ${settings.get('media-title-size', 22)}px;`;
-            artist.style += ` font-size: ${settings.get('media-artist-size', 15)}px;`;
             main.style = `spacing: ${tokens['expanded-spacing']}px;`;
             hero.style = `spacing: ${tokens['expanded-spacing'] + 12}px;`;
-            progressColor = hexToRgb(accent);
-            if (progress.mapped)
-                progress.queue_repaint();
-            visualizers.flatMap(({bars}) => bars).forEach(actor => actor.style = `background-color: ${accent};`);
-            // The surface sits flush under the island's top edge, above the dock.
-            const radius = Math.max(0, tokens['border-radius'] - tokens['border-thickness']);
-            backdropRadius = `border-radius: ${radius}px ${radius}px 0 0;`;
-            backdrops.forEach((actor, index) => actor.style = backdropRadius + backdropImages[index]);
-            scrim.style = `${backdropRadius} background-gradient-direction: vertical;` +
-                ` background-gradient-start: rgba(3, 5, 12, 0.40);` +
-                ` background-gradient-end: ${rgbaCss(tokens['surface-color'], Math.max(0.66, tokens['glass-opacity'] * 0.008))};`;
         },
     };
 }

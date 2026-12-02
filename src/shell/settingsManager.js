@@ -26,9 +26,9 @@ export class SettingsManager {
     get motion() {
         return {
             speed: this.get('animation-speed', 100),
-            expand: this.get('expand-duration', 340),
-            collapse: this.get('collapse-duration', 250),
-            fade: this.get('content-fade-duration', 230),
+            expand: this.get('expand-duration', 280),
+            collapse: this.get('collapse-duration', 180),
+            fade: this.get('content-fade-duration', 180),
             intensity: this.get('animation-intensity', 100) / 100,
             style: this.get('animation-style', 'nova'),
         };

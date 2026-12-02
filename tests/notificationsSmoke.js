@@ -1,3 +1,4 @@
+import Clutter from 'gi://Clutter';
 import GLib from 'gi://GLib';
 
 import {ExtensionState} from 'resource:///org/gnome/shell/misc/extensionUtils.js';
@@ -45,9 +46,21 @@ export async function run() {
         settings.set_int('notifications-peek-duration', 600);
         await waitFor(() => find(preview(), 'nova-module-notifications')?.visible,
             'notifications module enabled');
+        const siblings = Main.layoutManager.uiGroup.get_children();
+        const layer = find(Main.layoutManager.uiGroup, 'nova-meniscus');
+        assert(siblings.indexOf(Main.layoutManager.panelBox) < siblings.indexOf(layer) &&
+            siblings.indexOf(layer) < siblings.indexOf(preview()) &&
+            siblings.indexOf(preview()) < siblings.indexOf(Main.messageTray), 'native banner stacking');
         send('First event');
         await waitFor(() => preview()?.mapped && find(preview(), 'nova-module-notifications')?.mapped,
             'notification preview');
+        await waitFor(() => Main.messageTray._banner?.mapped, 'native banner');
+        await waitFor(() => Main.messageTray._bannerBin.opacity === 255 && !Main.messageTray._bannerBin.get_transition('y'), 'banner settled');
+        const banner = Main.messageTray._banner;
+        const [bx, by] = banner.get_transformed_position();
+        const picked = global.stage.get_actor_at_pos(Clutter.PickMode.REACTIVE,
+            bx + banner.width / 2, by + banner.height / 2);
+        assert(banner.contains(picked), 'native banner click routing');
         assert(find(preview(), 'nova-module-notifications'), 'notification tab missing');
         await waitFor(() => !preview()?.mapped, 'peek timer closes preview');
         settings.set_boolean('notifications-dnd', true);
@@ -65,7 +78,8 @@ export async function run() {
             send(`History event ${i}`);
         const list = find(preview(), 'nova-notifications-list');
         await waitFor(() => list?.get_children().length === 20, 'bounded history');
-        list.get_first_child().get_last_child().emit('clicked', 0);
+        // Dismiss sits under the time in each row's trailing column.
+        list.get_first_child().get_last_child().get_last_child().emit('clicked', 0);
         await waitFor(() => list.get_children().length === 19, 'local history dismissal');
         find(preview(), 'nova-notifications-clear').emit('clicked', 0);
         await waitFor(() => list.get_children().length === 1, 'cleared NOVA history');

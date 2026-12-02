@@ -23,6 +23,8 @@ export function addMediaControls(page, settings, window) {
     combo(layout, settings, 'media-expanded-layout', 'Artwork layout',
         [['wide', 'Side by side'], ['stacked', 'Stacked']], window);
     toggle(layout, settings, 'media-artwork', 'Show artwork');
+    whenEnabled('media-artwork', toggle(layout, settings, 'media-artwork-accent', 'Color from artwork',
+        'Tint the play button, progress, and artist with a color from the album art.'));
     whenEnabled('media-artwork', spin(layout, settings, 'artwork-size', 'Artwork size', 'Side length in logical pixels when artwork is shown.'));
     whenEnabled('media-artwork', toggle(layout, settings, 'remote-artwork', 'Load artwork from the internet',
         'Allows requests to URLs supplied by media players. Turn on Show artwork to display covers.'));

@@ -7,7 +7,9 @@ import * as SystemActions from 'resource:///org/gnome/shell/misc/systemActions.j
 import {Slider} from 'resource:///org/gnome/shell/ui/slider.js';
 import {gettext as _} from 'resource:///org/gnome/shell/extensions/extension.js';
 import {toolView} from './desktopShared.js';
-import {Theme, bindTheme, box, card, icon, iconButton, inkFor, label, pillButton, rgbaCss} from '../ui/kit.js';
+import {Theme, bindAccentFill, bindTheme, box, card, icon, iconButton, inkFor, label, pillButton,
+    rgbaCss} from '../ui/kit.js';
+import {INK} from '../../shared/tokens.js';
 
 // Large tile: either a toggle (active state) or a launcher into GNOME's own controls.
 function tile({name = null, iconName, title, callback, toggle = false}) {
@@ -27,10 +29,11 @@ function tile({name = null, iconName, title, callback, toggle = false}) {
         can_focus: true, reactive: true, accessible_name: title});
     button.connect('clicked', callback);
     let active = false;
+    const repaintFill = bindAccentFill(button, () => active);
     const paint = theme => {
-        button.style = active ? `background-color: ${theme.accent}; color: ${inkFor(theme.accent)};` : '';
+        repaintFill();
         glyphBin.style = active ? `background-color: ${rgbaCss(inkFor(theme.accent), 0.14)};` : '';
-        state.style = active ? `color: ${rgbaCss(inkFor(theme.accent), 0.7)};` : '';
+        state.style = active ? `color: ${rgbaCss(inkFor(theme.accent), INK.secondary)};` : '';
     };
     bindTheme(button, paint);
     return {

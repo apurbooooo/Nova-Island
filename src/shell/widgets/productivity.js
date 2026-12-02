@@ -8,10 +8,11 @@ import * as Calendar from 'resource:///org/gnome/shell/ui/calendar.js';
 import {gettext as _} from 'resource:///org/gnome/shell/extensions/extension.js';
 
 import {SessionTimer} from '../../productivity/timers.js';
-import {Ring, Theme, bindTheme, box, card, clearChildren, emptyState, icon, iconButton, inkFor, label,
-    makePrimary, rgbaCss, sectionTitle, segmented} from '../ui/kit.js';
+import {Ring, TONES, Theme, bindAccentFill, bindTheme, box, card, clearChildren, emptyState, icon, iconButton,
+    inkFor, label, rgbaCss, sectionTitle, segmented} from '../ui/kit.js';
+import {ACCENT_TINT} from '../../shared/tokens.js';
 
-const BREAK_COLOR = '#7ee8b4';
+const BREAK_COLOR = TONES.success;
 const formatTime = milliseconds => {
     const seconds = Math.floor(Math.max(0, milliseconds) / 1000);
     return `${Math.floor(seconds / 3600)}:${String(Math.floor(seconds / 60) % 60).padStart(2, '0')}:${String(seconds % 60).padStart(2, '0')}`;
@@ -29,9 +30,8 @@ function roundButton({iconName, accessibleName, callback, name = null, large = f
     const button = iconButton({iconName, accessibleName, callback, name, size: large ? 22 : 16,
         style_class: `nova-round-btn${large ? ' nova-round-btn-large' : ''}`});
     if (primary) {
-        bindTheme(button, theme => {
-            button.style = `background-color: ${theme.accent}; color: ${inkFor(theme.accent)};`;
-        });
+        button.add_style_class_name('nova-round-btn-primary');
+        bindAccentFill(button);
     }
     return button;
 }
@@ -307,11 +307,13 @@ export function createProductivityWidget(lifecycle, onChanged, settings) {
                 const isSelected = sameDay(date, selectedDate);
                 if (isSelected && !isToday)
                     button.add_style_class_name('nova-cal-day-selected');
-                bindTheme(button, theme => {
-                    button.style = isToday ? `background-color: ${theme.accent}; color: ${inkFor(theme.accent)};`
-                        : isSelected ? `background-color: ${rgbaCss(theme.accent, 0.16)};` : '';
-                    dot.style = `background-color: ${isToday ? inkFor(theme.accent) : theme.accent};`;
-                });
+                if (isToday)
+                    bindAccentFill(button);
+                else
+                    bindTheme(button, theme => (button.style = isSelected
+                        ? `background-color: ${rgbaCss(theme.accent, ACCENT_TINT.rest)};` : ''));
+                bindTheme(dot, theme => (dot.style =
+                    `background-color: ${isToday ? inkFor(theme.accent) : theme.accent};`));
                 button.connect('clicked', () => {
                     selectedDate = date;
                     if (!inside)
@@ -409,9 +411,9 @@ export function createProductivityWidget(lifecycle, onChanged, settings) {
                 const name = label(`${_('Lap')} ${index + 1}`, 'nova-body', {x_expand: true});
                 const split = label(formatTime(splits[index]), 'nova-body');
                 if (laps.length > 1 && splits[index] === fastest)
-                    split.style = 'color: #7ee8b4;';
+                    split.style = `color: ${TONES.success};`;
                 else if (laps.length > 1 && splits[index] === slowest)
-                    split.style = 'color: #ff9a9a;';
+                    split.style = `color: ${TONES.danger};`;
                 lapRow.add_child(name);
                 lapRow.add_child(split);
                 lapRow.add_child(label(formatTime(laps[index]), 'nova-caption', {style: 'min-width: 64px;',

@@ -3,7 +3,7 @@ import GLib from 'gi://GLib';
 
 import {ExtensionPreferences} from 'resource:///org/gnome/Shell/Extensions/js/extensions/prefs.js';
 
-import {color, combo, group, spin, toggle, watch} from './src/prefs/controls.js';
+import {color, combo, group, spin, toggle} from './src/prefs/controls.js';
 import {addClockFonts} from './src/prefs/clockFonts.js';
 import {addModuleControls} from './src/prefs/moduleControls.js';
 import {addMediaControls} from './src/prefs/mediaControls.js';
@@ -33,8 +33,8 @@ export default class NovaIslandPreferences extends ExtensionPreferences {
 
         const glass = group(appearance, 'Glass surface', 'Opacity, corners, border, and shadow. Higher opacity keeps text readable on busy wallpapers.');
         spins(glass, SURFACE);
-        groupColors(group(appearance, 'Palette'), settings, window);
-        const typography = group(appearance, 'Typography and spacing');
+        groupColors(group(appearance, 'Palette', 'Accent marks focus, selection and primary actions. Text colors should keep clear contrast with the surface.'), settings, window);
+        const typography = group(appearance, 'Typography and spacing', 'Clock size and font apply to both the pill and the expanded clock. Spacing separates items inside each view.');
         spins(typography, CONTENT);
         addClockFonts(typography, settings, window, this.path);
 
@@ -50,11 +50,11 @@ export default class NovaIslandPreferences extends ExtensionPreferences {
             'Show a pill below the bar when the center slot is unavailable. GNOME’s clock stays visible.');
 
         const animations = page('Motion', 'media-playback-start-symbolic');
-        const motion = group(animations, 'Animation Studio');
+        const motion = group(animations, 'Animation Studio', 'How the island opens, closes and fades its content. Reduced motion applies changes instantly.');
         combo(motion, settings, 'animation-style', 'Animation style', ANIMATIONS, window);
         spins(motion, MOTION);
         toggle(motion, settings, 'reduce-motion', 'Reduce motion', 'GNOME’s reduced-motion setting also applies.');
-        const input = group(animations, 'Interaction');
+        const input = group(animations, 'Interaction', 'How the pointer and clicks open the expanded island.');
         toggle(input, settings, 'hover-expand', 'Expand on hover');
         toggle(input, settings, 'click-to-pin', 'Click to pin', 'When off, activation toggles the preview.');
 

@@ -7,7 +7,7 @@ import {CLOCK_FONTS} from '../src/shared/clockFonts.js';
 
 Adw.init();
 const root = Gio.File.new_for_uri(import.meta.url).get_parent().get_parent();
-const schema = Gio.SettingsSchemaSource.new_from_directory(root.get_child('schemas').get_path(),
+const schema = Gio.SettingsSchemaSource.new_from_directory(GLib.getenv('GSETTINGS_SCHEMA_DIR') || root.get_child('schemas').get_path(),
     Gio.SettingsSchemaSource.get_default(), false).lookup('org.gnome.shell.extensions.nova-island', false);
 const settings = new Gio.Settings({settings_schema: schema});
 const app = new Adw.Application({application_id: 'org.gnome.Shell.Extensions'});
