@@ -1,12 +1,12 @@
-NOVA Island 0.5.4 — media experience, lyrics and clock restoration
+NOVA Island 0.6.0 — Meniscus
 
-Metadata: version 13, version-name 0.5.4; GNOME Shell 51.
+Metadata: version 14, version-name 0.6.0; GNOME Shell 51.
 - Clock: compact and expanded time/date re-read the wall clock (and its
   timezone) whenever the Clock module is shown again after switching modules.
 - Compact media pill: artwork, title, visualizer while playing, pause/stop
   state when not; long titles ellipsize.
 - Media Player and Lyrics share a dark, heavily blurred album-artwork backdrop
-  that crossfades on track changes.
+  painted through the Meniscus silhouette and crossfaded with the media accents over 480 ms.
 - Lyrics shows the cover, track title, artist, album and sync status. Four
   visualizer bars appear during playback when the visualizer is enabled.
 - An automatic expansion opens Time when available. Explicit module defaults,
@@ -14,7 +14,7 @@ Metadata: version 13, version-name 0.5.4; GNOME Shell 51.
 
 INSTALL ON GNOME SHELL / WAYLAND
 
-  gnome-extensions install --force ./dist/nova-island@fromapurbo-0.5.4.shell-extension.zip
+  gnome-extensions install --force ./dist/nova-island@fromapurbo-0.6.0.shell-extension.zip
 
 Log out of GNOME and log back in to load the new extension code, then run:
 
@@ -66,4 +66,4 @@ BUILD FROM THIS SOURCE DIRECTORY
     --extra-source=INSTALL.txt --out-dir=/tmp .
 
 Copy the generic output /tmp/nova-island@fromapurbo.shell-extension.zip to a
-versioned 0.5.4 filename.
+versioned 0.6.0 filename.

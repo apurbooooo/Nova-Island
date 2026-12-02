@@ -6,7 +6,7 @@ import {gettext as _} from 'resource:///org/gnome/shell/extensions/extension.js'
 import {ClipboardManager} from '../../desktop/clipboard.js';
 import {toolView, clearChildren} from './desktopShared.js';
 import {bindTheme, box, card, chip, emptyState, icon, iconButton, imageContent, label, pillButton,
-    relativeTime, rgbaCss, searchEntry, sectionTitle, setChip, setEmptyState, setEnabled} from '../ui/kit.js';
+    relativeTime, searchEntry, sectionTitle, setChip, setEmptyState, setEnabled, tintStyle} from '../ui/kit.js';
 
 const THUMB_WIDTH = 104;
 const THUMB_HEIGHT = 76;
@@ -99,7 +99,7 @@ export function createClipboardWidget(lifecycle, onChanged, settings) {
                 render();
             }});
         if (item.pinned)
-            bindTheme(pin, theme => (pin.style = `color: ${theme.accent}; background-color: ${rgbaCss(theme.accent, 0.14)};`));
+            bindTheme(pin, theme => (pin.style = tintStyle(theme.accent)));
         const remove = iconButton({iconName: 'user-trash-symbolic', size: 14, accessibleName: _('Delete'),
             callback: () => {
                 manager.history.items = manager.history.items.filter(entry => entry.id !== item.id);

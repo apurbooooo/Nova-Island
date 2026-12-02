@@ -1,6 +1,8 @@
 import Clutter from 'gi://Clutter';
 import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
+
+import {CONTENT_TOP} from '../src/shared/meniscus.js';
 import Shell from 'gi://Shell';
 
 import {ExtensionState} from 'resource:///org/gnome/shell/misc/extensionUtils.js';
@@ -129,7 +131,7 @@ export async function run() {
         await waitFor(() => preview()?.mapped && find(preview(), 'nova-module-media')?.mapped,
             'module tabs');
         await click(find(preview(), 'nova-module-media'));
-        await waitFor(() => inPreview('switch').mapped && inPreview('toggle').has_allocation() && preview().height === settings.get_int('expanded-height'),
+        await waitFor(() => inPreview('switch').mapped && inPreview('toggle').has_allocation() && preview().height === settings.get_int('expanded-height') + CONTENT_TOP,
             'playback controls');
         assert(inPreview('elapsed').text !== '' && inPreview('duration').text === '2:00', 'Missing playback time');
         await click(inPreview('toggle'));
@@ -187,7 +189,7 @@ export async function run() {
             await click(inPreview('lyrics'));
             await waitFor(() => inPreview('lyric-text')?.mapped && inPreview('lyric-text')?.text === 'Timed verse',
                 'timestamped line rendered');
-            await waitFor(() => preview().width === 620 && preview().height === 540, 'dedicated lyrics geometry');
+            await waitFor(() => preview().width === 620 && preview().height === 540 + CONTENT_TOP, 'dedicated lyrics geometry');
             assert(inPreview('lyrics-sync').text === 'Synced', 'Lyrics header sync status');
             second.seekTo(32000000);
             await waitFor(() => inPreview('lyric-text')?.text === 'Next verse', 'synchronized lyrics follow seeking');
@@ -239,7 +241,7 @@ export async function run() {
         settings.set_int('media-control-size', 32);
         settings.set_string('media-expanded-layout', 'stacked');
         second.changeTrack('Long title '.repeat(20));
-        await waitFor(() => preview().width === 260 && preview().height === 150, 'small preview dimensions');
+        await waitFor(() => preview().width === 260 && preview().height === 150 + CONTENT_TOP, 'small preview dimensions');
         await sleep(200);
         const main = inPreview('title').get_parent().get_parent().get_parent();
         const scroller = main.get_parent();

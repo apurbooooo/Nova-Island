@@ -4,6 +4,8 @@ import GnomeDesktop from 'gi://GnomeDesktop?version=4.0';
 import St from 'gi://St';
 
 import {clockFont} from '../../shared/clockFonts.js';
+import {TIMING} from '../../shared/meniscus.js';
+import {motionEnabled} from '../animationEngine.js';
 
 import {box, chip, label, setChip} from '../ui/kit.js';
 
@@ -32,11 +34,49 @@ export function createClockWidget(lifecycle, onChanged, settings) {
         y_align: Clutter.ActorAlign.CENTER,
     });
     const weekday = label('', 'nova-clock-weekday', {x_align: Clutter.ActorAlign.CENTER, ellipsize: false});
-    const largeTime = new St.Label({
-        name: 'nova-clock-large-time',
-        style_class: 'nova-island-preview-time',
-        x_align: Clutter.ActorAlign.CENTER,
-    });
+    // One cell per character: only a cell whose character changes rolls.
+    const largeTime = box({name: 'nova-clock-digits', style_class: 'nova-clock-digits',
+        x_align: Clutter.ActorAlign.CENTER, clip_to_allocation: true});
+    const suffix = new St.Label({style_class: 'nova-island-preview-time nova-clock-suffix',
+        y_align: Clutter.ActorAlign.END});
+    largeTime.add_child(suffix);
+    const cells = [];
+    let cellStyle = '';
+    let largeText = '';
+    const setLargeTime = (digits, ampm) => {
+        largeText = ampm ? `${digits} ${ampm}` : digits;
+        const chars = [...digits];
+        while (cells.length < chars.length) {
+            // The first cell keeps the historical name tests and tools look up.
+            const cell = new St.Label({name: cells.length ? null : 'nova-clock-large-time',
+                style_class: 'nova-island-preview-time', style: cellStyle, y_align: Clutter.ActorAlign.CENTER});
+            largeTime.insert_child_at_index(cell, cells.length);
+            cells.push(cell);
+        }
+        while (cells.length > chars.length)
+            cells.pop().destroy();
+        const roll = largeTime.mapped && motionEnabled(settings);
+        chars.forEach((char, index) => {
+            const cell = cells[index];
+            if (cell.text === char)
+                return;
+            const previous = cell.text;
+            cell.text = char;
+            cell.remove_all_transitions();
+            if (!roll || !previous) {
+                cell.translation_y = 0;
+                cell.opacity = 255;
+                return;
+            }
+            // The new digit rises into its slot from below; the box clips it.
+            cell.translation_y = Math.max(1, cell.height) * 0.6;
+            cell.opacity = 0;
+            cell.ease({translation_y: 0, opacity: 255, duration: TIMING.digit,
+                mode: Clutter.AnimationMode.EASE_OUT_CUBIC});
+        });
+        suffix.text = ampm ? ` ${ampm}` : '';
+        suffix.visible = Boolean(ampm);
+    };
     const date = new St.Label({
         style_class: 'nova-island-preview-date',
         x_align: Clutter.ActorAlign.CENTER,
@@ -53,7 +93,9 @@ export function createClockWidget(lifecycle, onChanged, settings) {
         // WallClock tracks timezone changes; new_now_local() can keep a cached zone.
         const now = GLib.DateTime.new_now(wallClock.timezone ?? GLib.TimeZone.new_local());
         time.text = wallClock.clock;
-        largeTime.text = time.text;
+        // A 12-hour suffix is set smaller so the digits carry the hierarchy.
+        const [, digits, ampm] = /^(.*?\d)\s*(\D*)$/u.exec(time.text) ?? [null, time.text, ''];
+        setLargeTime(digits, ampm.trim());
         weekday.text = now.format('%A').toLocaleUpperCase();
         date.text = now.format('%B %-d, %Y');
         const year = now.get_year();
@@ -61,7 +103,12 @@ export function createClockWidget(lifecycle, onChanged, settings) {
         setChip(week, `Week ${now.get_week_of_year()}`, 'neutral');
         setChip(day, `Day ${now.get_day_of_year()} of ${leap ? 366 : 365}`, 'neutral');
         const abbreviation = now.format('%Z');
-        setChip(zone, /^[A-Za-z]{2,5}$/.test(abbreviation) ? abbreviation : `UTC${now.format('%:::z')}`, 'neutral');
+        const offset = /^[A-Za-z]{2,5}$/.test(abbreviation) ? abbreviation : `UTC${now.format('%:::z')}`;
+        // Region/City identifiers name the place; paths, Etc/ and UTC stay as the offset.
+        const id = now.get_timezone().get_identifier();
+        const city = /^[A-Z][A-Za-z]+\/[A-Za-z_/-]+$/.test(id) && !id.startsWith('Etc/')
+            ? id.split('/').pop().replaceAll('_', ' ') : '';
+        setChip(zone, city ? `${city} · ${offset}` : offset, 'neutral');
     };
     refresh();
     lifecycle.connect(wallClock, 'notify::clock', () => {
@@ -95,9 +142,12 @@ export function createClockWidget(lifecycle, onChanged, settings) {
             // continue to come from their existing tokens and style classes.
             time.style = `font-size: ${tokens['clock-font-size']}px;${fontFamily}`;
             weekday.style = `color: ${tokens['accent-color']};`;
-            largeTime.style = `font-size: ${tokens['clock-font-size'] + 44}px;${fontFamily}`;
+            cellStyle = `font-size: ${tokens['clock-font-size'] + 44}px;${fontFamily}`;
+            cells.forEach(cell => (cell.style = cellStyle));
+            suffix.style = `font-size: ${Math.round((tokens['clock-font-size'] + 44) * 0.42)}px; font-weight: 500;` +
+                ` padding-bottom: 10px;${fontFamily}`;
             date.style = `color: ${tokens['secondary-text-color']};`;
         },
-        describe: isExpanded => isExpanded ? `${largeTime.text}, ${weekday.text}, ${date.text}` : time.text,
+        describe: isExpanded => isExpanded ? `${largeText}, ${weekday.text}, ${date.text}` : time.text,
     };
 }

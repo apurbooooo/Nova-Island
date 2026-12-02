@@ -64,7 +64,7 @@ app.connect('activate', () => {
             if (command.size !== undefined)
                 settings.set_int('clock-font-size', command.size);
             Gio.Settings.sync();
-            GLib.timeout_add(GLib.PRIORITY_DEFAULT, 120, () => {
+            GLib.timeout_add(GLib.PRIORITY_DEFAULT, 350, () => {
                 try {
                     reply({serial, status: 'applied', selected: settings.get_string('clock-font'),
                         previewFamilies: [compact, expanded, live].map(renderedFamily),

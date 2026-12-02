@@ -6,15 +6,15 @@ import * as Volume from 'resource:///org/gnome/shell/ui/status/volume.js';
 import {gettext as _} from 'resource:///org/gnome/shell/extensions/extension.js';
 import {SystemMonitor} from '../../desktop/systemMonitor.js';
 import {toolView} from './desktopShared.js';
-import {Meter, Sparkline, bindTheme, box, card, chip, formatBytes, icon, label,
-    rgbaCss, setChip} from '../ui/kit.js';
+import {Meter, Sparkline, TONES, bindTheme, box, card, chip, formatBytes, icon, label,
+    setChip, tintStyle} from '../ui/kit.js';
 
 const GIB = 1073741824;
-const COLORS = {memory: '#7ee8b4', gpu: '#c7a6ff', download: '#6fc3ff', upload: '#ff9fcf'};
+const COLORS = {memory: TONES.success, gpu: TONES.violet, download: TONES.info, upload: TONES.rose};
 const GROUP_ORDER = ['cpu', 'gpu', 'memory', 'storage', 'chipset', 'wireless', 'system'];
 
 function tempColor(value) {
-    return value >= 85 ? '#ff7a7a' : value >= 70 ? '#ffc566' : null;
+    return value >= 85 ? TONES.danger : value >= 70 ? TONES.warning : null;
 }
 
 function batteryIcon(level, status) {
@@ -29,10 +29,7 @@ function batteryIcon(level, status) {
 function metricBadge(iconName, color) {
     const badge = new St.Bin({style_class: 'nova-monitor-icon', child: icon(iconName, 14),
         y_align: Clutter.ActorAlign.CENTER});
-    bindTheme(badge, theme => {
-        const tint = color ?? theme.accent;
-        badge.style = `background-color: ${rgbaCss(tint, 0.16)}; color: ${tint};`;
-    });
+    bindTheme(badge, theme => (badge.style = tintStyle(color ?? theme.accent)));
     return badge;
 }
 
@@ -55,7 +52,7 @@ function graphCard(title, iconName, color, {series = 1, max = 100} = {}) {
 
 export function createSystemMonitorWidget(lifecycle, onChanged, settings) {
     const view = toolView('system-monitor', _('System Monitor'), {subtitle: _('Live readings from this device'),
-        fit: {minWidth: 860, maxHeight: 480}});
+        fit: {minWidth: 860, maxHeight: 600}});
     view.expanded.x_expand = true;
     // Plain-text summary for screen readers and diagnostics.
     const summary = new St.Label({name: 'nova-system-monitor-values', text: _('Sampling…'), visible: false});
@@ -103,7 +100,7 @@ export function createSystemMonitorWidget(lifecycle, onChanged, settings) {
 
     const thermal = card('nova-monitor-card', true, {x_expand: true});
     const thermalTop = box({style_class: 'nova-monitor-row'});
-    thermalTop.add_child(metricBadge('weather-clear-symbolic', '#ffb26b'));
+    thermalTop.add_child(metricBadge('weather-clear-symbolic', TONES.amber));
     thermalTop.add_child(label(_('Temperatures'), 'nova-card-title', {x_expand: true}));
     thermal.add_child(thermalTop);
     const thermalList = box({vertical: true, style_class: 'nova-monitor-grid'});
@@ -143,8 +140,10 @@ export function createSystemMonitorWidget(lifecycle, onChanged, settings) {
     };
     const volume = deviceRow(_('Volume'), 'audio-volume-high-symbolic');
     const brightness = deviceRow(_('Brightness'), 'display-brightness-symbolic');
-    const groups = [[cpu.actor, memory.actor, gpu.actor], [network, thermal, battery],
-        [volume.row, brightness.row]];
+    // Meniscus hierarchy: the processor trace owns a full-width row; the
+    // remaining instruments share the columns the width allows.
+    const groups = [[cpu.actor], [memory.actor, gpu.actor, network, thermal],
+        [battery, volume.row, brightness.row]];
     const cards = groups.flat();
     cards.forEach(actor => grid.add_child(actor));
     const temperatureRows = new Map();
@@ -179,6 +178,7 @@ export function createSystemMonitorWidget(lifecycle, onChanged, settings) {
                 row++;
             }
         }
+        grid.queue_relayout();
         onChanged(false);
     };
     // Child metadata changes invalidate layout; defer them out of allocation.
@@ -322,11 +322,11 @@ export function createSystemMonitorWidget(lifecycle, onChanged, settings) {
         const power = metrics.sensors.find(sensor => sensor.kind === 'battery');
         updateVisibility(battery, Boolean(power));
         if (power) {
-            const color = power.value <= 15 ? '#ff7a7a' : power.value <= 30 ? '#ffc566' : '#7ee8b4';
+            const color = power.value <= 15 ? TONES.danger : power.value <= 30 ? TONES.warning : TONES.success;
             batteryValue.text = `${Math.round(power.value)}%`;
             batteryMeter.set(power.value / 100, color);
             batteryBadgeIcon.icon_name = batteryIcon(power.value, power.status);
-            batteryBadge.style = `background-color: ${rgbaCss(color, 0.16)}; color: ${color};`;
+            batteryBadge.style = tintStyle(color);
             const states = {Charging: _('Charging'), Discharging: _('On battery'), Full: _('Fully charged'),
                 'Not charging': _('Plugged in, not charging')};
             batteryState.text = states[power.status] ?? _('Status unavailable');

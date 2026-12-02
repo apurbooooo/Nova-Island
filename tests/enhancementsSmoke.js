@@ -198,7 +198,7 @@ export async function run() {
     await until(() => actor('nova-system-monitor-values').text.includes('CPU'), 'real CPU sample');
     await sleep(300);
     const p = preview();
-    assert(p.width >= 820 && p.height < 540, `monitor bounds ${p.width}x${p.height}`);
+    assert(p.width >= 820 && p.height <= 628, `monitor bounds ${p.width}x${p.height}`);
     const grid = actor('nova-monitor-grid');
     const visibleCards = grid.get_children().filter(c => c.visible);
     await screenshot('system-monitor-landscape');
@@ -207,7 +207,8 @@ export async function run() {
         print(`CHAIN ${a.name} ${a.width}x${a.height} xalign=${a.x_align} xexpand=${a.x_expand}`);
         if (a === p) break;
     }
-    assert(visibleCards[0].x !== visibleCards[1].x && visibleCards[0].y === visibleCards[1].y, 'cards not side by side');
+    assert(visibleCards[0].width >= grid.width - 1, 'processor must span the instrument row');
+    assert(visibleCards[1].y > visibleCards[0].y, 'instruments must sit below processor');
     for (const card of visibleCards) assert(card.width >= 245, `card too narrow: ${card.width}`);
     await screenshot('system-monitor-landscape');
     await move(actor('nova-system-monitor'));
@@ -228,6 +229,7 @@ export async function run() {
     print('PASS font persistence after disable/enable');
     const launcher = new Gio.SubprocessLauncher({flags: Gio.SubprocessFlags.STDOUT_PIPE | Gio.SubprocessFlags.STDERR_PIPE});
     launcher.setenv('GSETTINGS_BACKEND', 'memory', true);
+    launcher.setenv('GSETTINGS_SCHEMA_DIR', extension.dir.get_child('schemas').get_path(), true);
     const script = Gio.File.new_for_uri(import.meta.url).get_parent().get_child('clockFontsPrefs.js').get_path();
     const child = launcher.spawnv(['gjs', '-m', script]);
     await until(() => global.get_window_actors().some(a => a.visible && a.meta_window.get_wm_class() === 'org.gnome.Shell.Extensions'), 'font preferences mapped');

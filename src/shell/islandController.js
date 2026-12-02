@@ -7,14 +7,16 @@ import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import {EventEmitter as EventBus} from 'resource:///org/gnome/shell/misc/signals.js';
 
 import {ModuleScroll} from '../shared/moduleScroll.js';
-import {MODULES, MODULE_ICONS} from '../shared/studio.js';
+import {CONTENT_TOP, FLARE} from '../shared/meniscus.js';
+import {MODULES, MODULE_ICONS, meniscusPaint} from '../shared/studio.js';
 import {IslandScrollAction} from './islandScrollAction.js';
-import {AnimationEngine} from './animationEngine.js';
+import {AnimationEngine, motionEnabled} from './animationEngine.js';
+import {MeniscusLayer} from './meniscusLayer.js';
 import {previewBounds} from './layoutEngine.js';
 import {PanelAdapter, PanelPlacement} from './panelAdapter.js';
 import {StateManager} from './stateManager.js';
-import {applyAppearance, applyPinnedStyle, contentAlignment} from './themeManager.js';
-import {Theme, Tooltip, rgbaCss} from './ui/kit.js';
+import {Emphasis, applyAppearance, applyPinnedStyle, contentAlignment, emphasisFor} from './themeManager.js';
+import {Theme, Tooltip} from './ui/kit.js';
 
 export class IslandController {
     #lifecycle;
@@ -31,6 +33,7 @@ export class IslandController {
     #expandedHost;
     #moduleButtons = new Map();
     #moduleTabs;
+    #dockIndicator;
     #dockScroll;
     #tooltip;
     #openPreferences;
@@ -41,6 +44,9 @@ export class IslandController {
     #compact;
     #expanded;
     #animation;
+    #meniscus;
+    #borrowed = null;
+    #borrowSource = 0;
     #theme;
     #layoutSource = 0;
     #leaveSource = 0;
@@ -104,10 +110,16 @@ export class IslandController {
         lifecycle.add(() => this.#tooltip.actor.destroy());
         const dockWrap = new St.BoxLayout({name: 'nova-module-dock', style_class: 'nova-dock-wrap',
             x_align: Clutter.ActorAlign.CENTER});
-        this.#moduleTabs = new St.BoxLayout({name: 'nova-module-tabs', style_class: 'nova-dock'});
+        this.#moduleTabs = new St.BoxLayout({name: 'nova-module-tabs', style_class: 'nova-dock-row'});
+        // The selected-tab highlight is one actor that travels under the row.
+        this.#dockIndicator = new St.Widget({style_class: 'nova-dock-indicator', opacity: 0,
+            x_align: Clutter.ActorAlign.START, y_align: Clutter.ActorAlign.START});
+        const dockTrack = new St.Viewport({style_class: 'nova-dock', layout_manager: new Clutter.BinLayout()});
+        dockTrack.add_child(this.#dockIndicator);
+        dockTrack.add_child(this.#moduleTabs);
         const dockScroll = new St.ScrollView({hscrollbar_policy: St.PolicyType.EXTERNAL,
             vscrollbar_policy: St.PolicyType.NEVER, y_align: Clutter.ActorAlign.CENTER});
-        dockScroll.set_child(this.#moduleTabs);
+        dockScroll.set_child(dockTrack);
         this.#dockScroll = dockScroll;
         dockWrap.add_child(dockScroll);
         // Wheel switching belongs to the stable Island actors; dock icons
@@ -121,6 +133,11 @@ export class IslandController {
             this.#moduleButtons.set(id, tab);
             this.#tooltip.attach(tab, label);
             lifecycle.connect(tab, 'key-focus-in', () => this.#revealTab(tab));
+            // The row notifies before its children move; follow the selected tab itself.
+            lifecycle.connect(tab, 'notify::allocation', () => {
+                if (tab.has_style_class_name('nova-media-selected'))
+                    this.#syncIndicator(false);
+            });
             lifecycle.connect(tab, 'clicked', () => {
                 this.#cancelTrackTimer();
                 this.#selectedModule = id;
@@ -140,8 +157,15 @@ export class IslandController {
         });
         preview.set_child(frame);
         Main.layoutManager.addChrome(preview);
+        // Shell 51 hosts native banners in this sibling above the panel.
+        Main.layoutManager.uiGroup.set_child_below_sibling(preview, Main.messageTray);
         lifecycle.add(() => Main.layoutManager.removeChrome(preview));
-        this.#animation = new AnimationEngine(preview, this.#settings);
+        // The silhouette is drawn beneath the preview by one non-reactive layer.
+        this.#meniscus = new MeniscusLayer(Main.layoutManager.uiGroup, preview);
+        lifecycle.add(() => this.#meniscus.destroy());
+        this.#animation = new AnimationEngine(preview, this.#meniscus, this.#settings);
+        for (const property of ['x', 'y', 'width', 'height', 'visible'])
+            lifecycle.connect(preview, `notify::${property}`, () => this.#syncMeniscus());
         this.#theme = St.ThemeContext.get_for_stage(global.stage);
 
         const queueLayout = () => this.#queueLayout();
@@ -154,8 +178,9 @@ export class IslandController {
         this.#bindInput();
         lifecycle.connect(this.#bus, 'state-changed', () => this.#render(true));
         lifecycle.connect(button, 'notify::allocation', queueLayout);
-        lifecycle.connect(button, 'key-focus-in', () => this.#updateAppearance());
-        lifecycle.connect(button, 'key-focus-out', () => this.#updateAppearance());
+        // The surface is styled inline, so CSS :hover/:focus cannot reach it.
+        for (const signal of ['key-focus-in', 'key-focus-out', 'notify::hover'])
+            lifecycle.connect(button, signal, () => this.#paintSurfaces());
         lifecycle.connect(Main.layoutManager, 'monitors-changed', queueLayout);
         lifecycle.connect(global.display, 'workareas-changed', queueLayout);
         lifecycle.connect(global.display, 'in-fullscreen-changed', queueLayout);
@@ -164,8 +189,8 @@ export class IslandController {
         lifecycle.connect(Main.sessionMode, 'updated', queueLayout);
         lifecycle.connect(this.#theme, 'notify::scale-factor', queueLayout);
         lifecycle.connect(Main.layoutManager, 'system-modal-opened', () => this.#collapseImmediately());
-        lifecycle.connect(St.Settings.get(), 'notify::reduced-motion', () => this.#render(false));
-        lifecycle.connect(St.Settings.get(), 'notify::enable-animations', () => this.#render(false));
+        for (const signal of ['notify::reduced-motion', 'notify::enable-animations'])
+            lifecycle.connect(St.Settings.get(), signal, () => this.#render(false));
         // Shell destroys its panel before running the remaining shutdown handlers.
         lifecycle.connect(Main.panel, 'destroy', () => this.#stopScheduling());
         lifecycle.connect(global, 'shutdown', () => this.#stopScheduling());
@@ -175,6 +200,7 @@ export class IslandController {
         lifecycle.add(() => this.#animation.hide());
         lifecycle.add(() => this.#cancelCollapse());
         lifecycle.add(() => this.#stopScheduling());
+        lifecycle.add(() => this.#endBorrow());
         this.#syncLayout();
     }
 
@@ -201,7 +227,31 @@ export class IslandController {
             actor.add_action(keys);
             lifecycle.connect(keys, 'key-press', () => this.#onKeyPress(actor, keys));
         }
-        lifecycle.connect(this.#button, 'clicked', () => this.#activate());
+        lifecycle.connect(this.#button, 'clicked', () => {
+            this.#activate();
+            // After activation: adding the drop queues a relayout, and the
+            // expansion must read the pill's settled allocation first.
+            this.#animation.ripple(this.#compactHost);
+        });
+    }
+
+    #syncIndicator(animate) {
+        const indicator = this.#dockIndicator;
+        const tab = [...this.#moduleButtons.values()].find(button => button.has_style_class_name('nova-media-selected'));
+        // Restyling the selected tab queues a relayout; its last box stays valid.
+        const box = tab?.visible ? tab.get_allocation_box() : null;
+        if (!box || box.x2 - box.x1 <= 0) {
+            indicator.opacity = 0;
+            return;
+        }
+        // Translate from the indicator's own slot to the tab's slot in the track;
+        // the viewport places its children itself, so both boxes are measured.
+        // A short accent rule under the selected glyph (Meniscus rail).
+        const row = this.#moduleTabs.get_allocation_box();
+        const slot = indicator.get_allocation_box();
+        const height = Math.max(2, Math.round(2 * this.#theme.scale_factor));
+        this.#animation.moveIndicator(indicator, {x: row.x1 + box.x1 - slot.x1,
+            y: row.y1 + box.y2 - slot.y1 - height, width: box.x2 - box.x1, height}, animate);
     }
 
     #isIslandScrollTarget(actor, event) {
@@ -397,8 +447,70 @@ export class IslandController {
         const alignment = contentAlignment(this.#settings.get('content-alignment', 'center'));
         for (const widget of this.#instances.values())
             widget.applyTheme?.(tokens, alignment);
-        applyAppearance(this.#button, tokens, true, this.#state.pinned || this.#button.has_key_focus());
-        applyAppearance(this.#preview, tokens, false, this.#state.pinned);
+        this.#paintSurfaces(tokens);
+    }
+
+    #paintSurfaces(tokens = this.#settings.appearance) {
+        const button = this.#button;
+        const emphasis = emphasisFor(button.has_key_focus(), this.#state.pinned, button.hover, this.#state.expanded);
+        applyAppearance(button, tokens, true, emphasis);
+        applyAppearance(this.#preview, tokens, false, emphasis);
+        this.#meniscus.setPaint(meniscusPaint(tokens, emphasis));
+        this.#syncAccent(tokens);
+    }
+
+    // The edge light takes the artwork's colour while Media is open.
+    #syncAccent(tokens = this.#settings.appearance) {
+        const media = this.#instances.get('media');
+        const themeAccent = tokens['accent-color'];
+        const mediaAccent = media?.accent || themeAccent;
+        const mediaOpen = media && this.#expanded === media;
+        const mediaEdge = this.#state.expanded ? mediaOpen : media && this.#compact === media;
+        const animate = motionEnabled(this.#settings) && this.#settings.get('media-animations', true);
+        this.#meniscus.setMediaPaint(mediaEdge ? mediaAccent : themeAccent, mediaAccent,
+            mediaOpen ? media.backdrop : null, animate, color => media?.paintAccent(color));
+    }
+
+    // Pill, panel line and settled body in stage pixels.
+    #syncMeniscus() {
+        const button = this.#button;
+        if (this.#shuttingDown || !button.mapped || !button.has_allocation())
+            return;
+        const scale = this.#theme.scale_factor;
+        const [x, y] = button.get_transformed_position();
+        const [width, height] = button.get_transformed_size();
+        const [, panelY] = Main.panel.get_transformed_position();
+        const [, panelHeight] = Main.panel.get_transformed_size();
+        const floating = this.#placement === PanelPlacement.FLOATING;
+        const line = floating ? y + height : Math.max(y + height, panelY + panelHeight);
+        const preview = this.#preview;
+        const body = preview.visible || this.#state.expanded ? {x: preview.x, y: preview.y, width: preview.width, height: preview.height}
+            : this.#previewTarget ?? {x: x - width / 2, y: line, width: width * 2, height: 160 * scale};
+        this.#meniscus.setGeometry({neckLeft: x, neckRight: x + width, top: y + height, line,
+            flare: floating ? 0 : FLARE * scale, bodyLeft: body.x, bodyRight: body.x + body.width,
+            bodyBottom: body.y + body.height, radius: this.#settings.appearance['border-radius'] * scale, scale});
+        this.#meniscus.visible = button.visible;
+    }
+
+    // A new notification briefly takes the compact slot, then hands it back
+    // to whatever was there; selections, playback and timers are untouched.
+    #borrowCompact(id, duration) {
+        this.#endBorrow();
+        this.#borrowed = id;
+        this.#borrowSource = GLib.timeout_add_once(GLib.PRIORITY_DEFAULT, duration, () => {
+            this.#borrowSource = 0;
+            this.#borrowed = null;
+            // Re-render restores the widget's own compact text, then the slot returns.
+            this.#instances.get(id)?.configure?.();
+            this.#onWidgetChanged();
+        });
+    }
+
+    #endBorrow() {
+        if (this.#borrowSource)
+            GLib.Source.remove(this.#borrowSource);
+        this.#borrowSource = 0;
+        this.#borrowed = null;
     }
 
     #resetModuleSelection() {
@@ -417,9 +529,12 @@ export class IslandController {
             .find(([id]) => id === this.#selectedCompactModule);
         if (!manual)
             this.#selectedCompactModule = null;
-        this.#compact = manual?.[1] ?? this.#widgets.select(this.#instances, this.#settings, 'compact');
+        const borrowed = this.#borrowed && this.#widgets.candidates(this.#instances, this.#settings, 'compact', true)
+            .find(([id]) => id === this.#borrowed);
+        this.#compact = borrowed?.[1] ?? manual?.[1] ?? this.#widgets.select(this.#instances, this.#settings, 'compact');
         const expanded = this.#widgets.candidates(this.#instances, this.#settings, 'expanded');
         const selected = expanded.find(([id]) => id === (this.#selectedModule ?? this.#selectedCompactModule)) ?? expanded[0];
+        const previous = this.#expanded;
         this.#expanded = selected?.[1] ?? null;
         // The landscape monitor must fill the surface even after a narrower
         // module has cached its natural width in the parent layout chain.
@@ -433,19 +548,34 @@ export class IslandController {
             tab.visible = expanded.length > 1 && expanded.some(([key]) => key === id);
             if (selected?.[0] === id) {
                 tab.add_style_class_name('nova-media-selected');
-                tab.style = `background-color: ${rgbaCss(Theme.accent, 0.2)}; color: ${Theme.accent};`;
+                tab.style = `color: ${Theme.accent}; background-color: transparent;`;
             } else {
                 tab.remove_style_class_name('nova-media-selected');
                 tab.style = null;
             }
         }
+        this.#dockIndicator.style = `background-color: ${Theme.accent}; box-shadow: 0 0 6px ${Theme.accent};`;
+        this.#syncIndicator(this.#state.expanded && this.#preview.visible);
         this.#dockScroll.visible = this.#moduleButtons.size > 0 && expanded.length > 1;
         this.#dockScroll.get_parent().get_children()[1].visible = this.#dockScroll.visible;
         for (const widget of this.#instances.values()) {
             widget.compact.visible = widget === this.#compact;
             widget.expanded.visible = widget === this.#expanded;
+            // A view hidden mid-switch must not keep a half-faded state.
+            if (widget !== this.#expanded && (widget.expanded.opacity !== 255 || widget.expanded.translation_x !== 0)) {
+                widget.expanded.remove_all_transitions();
+                widget.expanded.opacity = 255;
+                widget.expanded.translation_x = 0;
+            }
+        }
+        if (previous && this.#expanded && previous !== this.#expanded && this.#state.expanded) {
+            const ids = [...this.#instances.keys()];
+            const order = id => ids.indexOf(id);
+            const from = ids.find(id => this.#instances.get(id) === previous);
+            this.#animation.switchContent(this.#expanded.expanded, Math.sign(order(selected[0]) - order(from)));
         }
         this.#compactHost.get_first_child().visible = !this.#compact;
+        this.#syncAccent();
         if (!this.#expanded)
             this.#collapseImmediately();
     }
@@ -473,6 +603,8 @@ export class IslandController {
             if (this.#trackSource && this.#selectedModule === id && !playing)
                 this.#state.collapse();
         }
+        if (id === 'notifications' && peek && !this.#state.expanded)
+            this.#borrowCompact(id, typeof peek === 'number' ? peek : 3500);
         this.#updateWidgets();
         if (peek)
             this.#trackPreview(id, typeof peek === 'number' ? peek : undefined);
@@ -514,10 +646,13 @@ export class IslandController {
         const button = this.#button;
         if (!primaryMonitor || !button.mapped)
             return null;
-        if (button.has_allocation()) {
+        // A pending relayout (restyle, ripple) must not cost the first
+        // expansion its anchor: the mapped pill's last allocation is valid.
+        if (button.has_allocation() || !this.#anchor) {
             const [x, y] = button.get_transformed_position();
             const [width, height] = button.get_transformed_size();
-            this.#anchor = {x, y, width, height};
+            if ([x, y, width, height].every(Number.isFinite))
+                this.#anchor = {x, y, width, height};
         }
         // Metadata and icon changes invalidate allocation before the next frame.
         // Use the last mapped anchor while the panel is waiting to relayout.
@@ -531,9 +666,13 @@ export class IslandController {
         const top = this.#placement === PanelPlacement.FLOATING
             ? anchorY + anchorHeight : panelY + panelHeight;
         const layout = this.#settings.layout;
+        // The body hangs from the panel line; its shoulders take CONTENT_TOP,
+        // added so configured heights keep their content area.
+        layout.topOffset = 0;
+        layout.expandedHeight += CONTENT_TOP;
         if (this.#expanded?.lyricsOpen) {
             layout.expandedWidth = this.#settings.get('lyrics-width', 620);
-            layout.expandedHeight = this.#settings.get('lyrics-height', 540);
+            layout.expandedHeight = this.#settings.get('lyrics-height', 540) + CONTENT_TOP;
         } else if (this.#expanded?.fit) {
             // Size to the module's content: the configured width is a floor and the
             // configured height is a floor for the maximum before scrolling.
@@ -545,10 +684,14 @@ export class IslandController {
             const inner = node.adjust_for_width(layout.expandedWidth * scale);
             const [, childNatural] = this.#preview.get_child().get_preferred_height(inner);
             const [, natural] = node.adjust_preferred_height(childNatural, childNatural);
-            layout.expandedHeight = Math.max(minHeight,
-                Math.min(Math.ceil(natural / scale), Math.max(maxHeight, layout.expandedHeight)));
+            layout.expandedHeight = Math.max(minHeight + CONTENT_TOP,
+                Math.min(Number.isFinite(natural) ? Math.ceil(natural / scale) : layout.expandedHeight, Math.max(maxHeight, layout.expandedHeight)));
         }
-        return previewBounds(workArea, top, anchorX + anchorWidth / 2, layout, this.#theme.scale_factor);
+        const bounds = previewBounds(workArea, top, anchorX + anchorWidth / 2, layout, this.#theme.scale_factor);
+        if (bounds && !Object.values(bounds).every(Number.isFinite)) {
+            return this.#previewTarget;
+        }
+        return bounds;
     }
 
     #queueLayout() {
@@ -588,6 +731,7 @@ export class IslandController {
         }
 
         const available = placement === PanelPlacement.PANEL || placement === PanelPlacement.FLOATING;
+        this.#syncMeniscus();
         if (this.#state.setAvailable(available) || !this.#state.expanded)
             return;
 
@@ -624,6 +768,7 @@ export class IslandController {
             this.#animation.hide();
             this.#previewTarget = null;
             button.hide();
+            this.#meniscus.visible = false;
             return;
         }
 
@@ -637,7 +782,7 @@ export class IslandController {
         if (!target)
             this.#animation.hide();
         else if (!animate || expanded !== Boolean(this.#previewTarget))
-            this.#animation.present(target, button.width, expanded, animate);
+            this.#animation.present(target, this.#anchor, expanded, animate, this.#expanded?.expanded);
         this.#previewTarget = expanded ? target : null;
         // Content-fitted modules settle their size once styled and allocated.
         if (expanded && this.#expanded?.fit)
@@ -652,5 +797,6 @@ export class IslandController {
         this.#updateAppearance();
         this.#updateAccessibleName();
         button.show();
+        this.#syncMeniscus();
     }
 }

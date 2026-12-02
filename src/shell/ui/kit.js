@@ -6,36 +6,57 @@ import Pango from 'gi://Pango';
 import St from 'gi://St';
 import {EventEmitter} from 'resource:///org/gnome/shell/misc/signals.js';
 
-const DEFAULT_ACCENT = '#bdceff';
+import {COLOR_PATTERN, DEFAULT_THEME} from '../../shared/studio.js';
+import {ACCENT_TINT, FILL, FOCUS_RING_ALPHA, ICON, MOTION, STROKE, TONES, hexChannels, inkOn,
+    rgbaAlpha} from '../../shared/tokens.js';
+
+export {TONES};
+
+const DEFAULT_ACCENT = DEFAULT_THEME['accent-color'];
 
 export function hexToRgb(hex) {
-    const value = /^#[0-9a-f]{6}$/i.test(hex ?? '') ? hex : DEFAULT_ACCENT;
-    return value.slice(1).match(/../g).map(pair => parseInt(pair, 16) / 255);
+    return hexChannels(hex, DEFAULT_ACCENT).map(value => value / 255);
 }
 
 export function rgbaCss(hex, alpha) {
-    const [r, g, b] = hexToRgb(hex).map(value => Math.round(value * 255));
-    return `rgba(${r}, ${g}, ${b}, ${alpha})`;
+    return rgbaAlpha(COLOR_PATTERN.test(hex ?? '') ? hex : DEFAULT_ACCENT, alpha);
 }
 
-// Dark ink on light accents, white on saturated or dark accents.
+// Readable ink on an accent fill (highest WCAG contrast of dark ink or white).
 export function inkFor(hex) {
-    const [r, g, b] = hexToRgb(hex).map(value =>
-        value <= 0.03928 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4);
-    return 0.2126 * r + 0.7152 * g + 0.0722 * b > 0.36 ? '#0b1020' : '#ffffff';
+    return inkOn(COLOR_PATTERN.test(hex ?? '') ? hex : DEFAULT_ACCENT);
 }
+
+// Shared inline styles for theme-dependent states. St CSS cannot reference the
+// user's accent, so these are the only places accent paint is composed.
+export function accentFillStyle(accent, focused = false) {
+    const ink = inkFor(accent);
+    // On an accent fill the neutral white focus ring can vanish; draw it in ink.
+    return `background-color: ${accent}; color: ${ink};` +
+        (focused ? ` box-shadow: inset 0 0 0 2px ${rgbaCss(ink, FOCUS_RING_ALPHA)};` : '');
+}
+
+export function selectedStyle(accent) {
+    return `background-color: ${rgbaCss(accent, ACCENT_TINT.selected)}; color: ${accent};`;
+}
+
+export function tintStyle(color, level = 'rest') {
+    return `background-color: ${rgbaCss(color, ACCENT_TINT[level])}; color: ${color};`;
+}
+
+const THEME_KEYS = [['accent', 'accent-color'], ['text', 'text-color'], ['secondary', 'secondary-text-color']];
 
 class ThemeBus extends EventEmitter {
-    accent = DEFAULT_ACCENT;
-    text = '#f3f5fc';
-    secondary = '#b2bcd6';
+    accent = DEFAULT_THEME['accent-color'];
+    text = DEFAULT_THEME['text-color'];
+    secondary = DEFAULT_THEME['secondary-text-color'];
 
     set(tokens) {
-        const next = [tokens['accent-color'], tokens['text-color'], tokens['secondary-text-color']];
-        if (next[0] === this.accent && next[1] === this.text && next[2] === this.secondary)
+        const next = THEME_KEYS.map(([, key]) =>
+            COLOR_PATTERN.test(tokens[key] ?? '') ? tokens[key] : DEFAULT_THEME[key]);
+        if (THEME_KEYS.every(([property], index) => this[property] === next[index]))
             return;
-        [this.accent, this.text, this.secondary] = next.map((value, index) =>
-            /^#[0-9a-f]{6}$/i.test(value ?? '') ? value : [DEFAULT_ACCENT, '#f3f5fc', '#b2bcd6'][index]);
+        THEME_KEYS.forEach(([property], index) => (this[property] = next[index]));
         this.emit('changed');
     }
 }
@@ -72,7 +93,7 @@ export function icon(icon_name, icon_size = 16, style_class = '') {
 }
 
 export function iconButton({iconName, accessibleName, callback, name = null, style_class = 'nova-icon-btn',
-    size = 16}) {
+    size = ICON.md}) {
     const button = new St.Button({name, style_class, accessible_name: accessibleName, can_focus: true,
         reactive: true, child: icon(iconName, size), y_align: Clutter.ActorAlign.CENTER});
     if (callback)
@@ -89,7 +110,7 @@ export function setButtonIcon(button, iconName) {
 export function pillButton({text, iconName = null, callback, name = null, primary = false,
     style_class = 'nova-btn', x_expand = false}) {
     const content = box({style_class: 'nova-btn-content', x_align: Clutter.ActorAlign.CENTER});
-    const glyph = iconName ? icon(iconName, 15) : null;
+    const glyph = iconName ? icon(iconName, ICON.sm) : null;
     if (glyph)
         content.add_child(glyph);
     const caption = label(text, 'nova-btn-label');
@@ -112,11 +133,35 @@ export function setPillText(button, text, iconName) {
         button._glyph.icon_name = iconName;
 }
 
+// Paints a control with the accent fill while `active()` holds. Keyboard focus
+// draws an ink-colored ring, and an insensitive control drops back to the
+// neutral disabled styling from the stylesheet instead of a live-looking accent.
+// Returns a function that repaints after `active()` changes.
+// `color` overrides the theme accent (media uses the artwork's accent).
+export function bindAccentFill(button, active = () => true, color = () => null) {
+    let focused = false;
+    const paint = theme => {
+        const insensitive = button.has_style_pseudo_class('insensitive');
+        button.style = active() && !insensitive ? accentFillStyle(color() ?? theme.accent, focused) : '';
+    };
+    bindTheme(button, paint);
+    const repaint = () => paint(Theme);
+    button.connect('key-focus-in', () => {
+        focused = true;
+        repaint();
+    });
+    button.connect('key-focus-out', () => {
+        focused = false;
+        repaint();
+    });
+    button.connect('notify::reactive', repaint);
+    button._novaRepaint = repaint;
+    return repaint;
+}
+
 export function makePrimary(button) {
     button.add_style_class_name('nova-btn-primary');
-    bindTheme(button, theme => {
-        button.style = `background-color: ${theme.accent}; color: ${inkFor(theme.accent)};`;
-    });
+    bindAccentFill(button);
 }
 
 export function setEnabled(actor, enabled) {
@@ -126,27 +171,40 @@ export function setEnabled(actor, enabled) {
         actor.remove_style_pseudo_class('insensitive');
     else
         actor.add_style_pseudo_class('insensitive');
+    actor._novaRepaint?.();
 }
 
 export function card(extra = '', vertical = true, props = {}) {
     return box({vertical, style_class: `nova-card ${extra}`.trim(), ...props});
 }
 
+const CHIP_TONES = ['neutral', 'accent', 'success', 'warning', 'danger'];
+
+// Status chip. Fixed tones come from the stylesheet; `accent` follows the theme.
 export function chip(text, {iconName = null, tone = 'neutral', name = null} = {}) {
-    const actor = box({style_class: `nova-chip nova-chip-${tone}`, name, y_align: Clutter.ActorAlign.CENTER});
+    const actor = box({style_class: 'nova-chip', name, y_align: Clutter.ActorAlign.CENTER});
     if (iconName)
-        actor.add_child(icon(iconName, 12));
+        actor.add_child(icon(iconName, ICON.xs));
     const caption = label(text, 'nova-chip-label');
     actor.add_child(caption);
     actor._caption = caption;
+    actor._tone = tone;
+    actor.add_style_class_name(`nova-chip-${tone}`);
+    bindTheme(actor, theme => {
+        actor.style = actor._tone === 'accent' ? tintStyle(theme.accent) : '';
+    });
     return actor;
 }
 
 export function setChip(actor, text, tone) {
     actor._caption.text = text;
-    for (const name of ['neutral', 'accent', 'success', 'warning', 'danger'])
+    if (tone === actor._tone)
+        return;
+    for (const name of CHIP_TONES)
         actor.remove_style_class_name(`nova-chip-${name}`);
     actor.add_style_class_name(`nova-chip-${tone}`);
+    actor._tone = tone;
+    actor.style = tone === 'accent' ? tintStyle(Theme.accent) : '';
 }
 
 export function sectionTitle(text) {
@@ -156,11 +214,9 @@ export function sectionTitle(text) {
 // Standard module header: tinted icon badge, title, subtitle, and trailing slot.
 export function header({iconName, title, subtitle = ''}) {
     const actor = box({style_class: 'nova-header'});
-    const badge = new St.Bin({style_class: 'nova-header-badge', child: icon(iconName, 16),
+    const badge = new St.Bin({style_class: 'nova-header-badge', child: icon(iconName, ICON.md),
         y_align: Clutter.ActorAlign.CENTER});
-    bindTheme(badge, theme => {
-        badge.style = `background-color: ${rgbaCss(theme.accent, 0.16)}; color: ${theme.accent};`;
-    });
+    bindTheme(badge, theme => (badge.style = tintStyle(theme.accent)));
     const text = box({vertical: true, x_expand: true, y_align: Clutter.ActorAlign.CENTER});
     const heading = label(title, 'nova-header-title');
     const caption = label(subtitle, 'nova-header-subtitle');
@@ -183,11 +239,9 @@ export function header({iconName, title, subtitle = ''}) {
 export function emptyState({iconName, title, body = '', name = null}) {
     const actor = box({vertical: true, style_class: 'nova-empty', name, x_expand: true,
         x_align: Clutter.ActorAlign.CENTER, y_align: Clutter.ActorAlign.CENTER});
-    const halo = new St.Bin({style_class: 'nova-empty-icon', child: icon(iconName, 26),
+    const halo = new St.Bin({style_class: 'nova-empty-icon', child: icon(iconName, ICON.hero),
         x_align: Clutter.ActorAlign.CENTER});
-    bindTheme(halo, theme => {
-        halo.style = `background-color: ${rgbaCss(theme.accent, 0.12)}; color: ${theme.accent};`;
-    });
+    bindTheme(halo, theme => (halo.style = tintStyle(theme.accent, 'soft')));
     const heading = label(title, 'nova-empty-title', {x_align: Clutter.ActorAlign.CENTER});
     const text = label(body, 'nova-empty-body', {wrap: true, x_align: Clutter.ActorAlign.CENTER});
     text.clutter_text.line_alignment = Pango.Alignment.CENTER;
@@ -214,7 +268,7 @@ export function setEmptyState(actor, {iconName, title, body}) {
 
 export function searchEntry(name, hint, accessibleName) {
     const entry = new St.Entry({name, hint_text: hint, can_focus: true, x_expand: true,
-        style_class: 'nova-search', primary_icon: icon('edit-find-symbolic', 15, 'nova-search-icon')});
+        style_class: 'nova-search', primary_icon: icon('edit-find-symbolic', ICON.sm, 'nova-search-icon')});
     entry.clutter_text.accessible_name = accessibleName;
     return entry;
 }
@@ -226,7 +280,7 @@ export function segmented(items, onSelect, {iconsOnly = false} = {}) {
     for (const [key, text, iconName, name] of items) {
         const content = box({style_class: 'nova-segment-content', x_align: Clutter.ActorAlign.CENTER});
         if (iconName)
-            content.add_child(icon(iconName, 14));
+            content.add_child(icon(iconName, ICON.sm));
         if (!iconsOnly)
             content.add_child(label(text, 'nova-segment-label'));
         const button = new St.Button({name: name ?? null, style_class: 'nova-segment', child: content,
@@ -239,8 +293,7 @@ export function segmented(items, onSelect, {iconsOnly = false} = {}) {
     const paint = theme => {
         for (const [key, button] of buttons) {
             button.checked = key === current;
-            button.style = key === current
-                ? `background-color: ${rgbaCss(theme.accent, 0.2)}; color: ${theme.accent};` : '';
+            button.style = key === current ? selectedStyle(theme.accent) : '';
         }
     };
     bindTheme(actor, paint);
@@ -291,7 +344,7 @@ export class Meter {
         this.actor = drawingArea(style_class, name, (cr, width, height) => {
             const radius = height / 2;
             const rtl = this.actor.get_text_direction() === Clutter.TextDirection.RTL;
-            cr.setSourceRGBA(1, 1, 1, 0.1);
+            cr.setSourceRGBA(1, 1, 1, STROKE.rest);
             roundedRect(cr, 0, 0, width, height, radius);
             cr.fill();
             const filled = Math.max(this.fraction > 0 ? height : 0, width * this.fraction);
@@ -327,7 +380,7 @@ export class Ring {
             const cy = height / 2;
             cr.setLineCap(Cairo.LineCap.ROUND);
             cr.setLineWidth(line);
-            cr.setSourceRGBA(1, 1, 1, 0.09);
+            cr.setSourceRGBA(1, 1, 1, FILL.control);
             cr.arc(cx, cy, radius, 0, 2 * Math.PI);
             cr.stroke();
             if (this.fraction <= 0)
@@ -370,7 +423,7 @@ export class Sparkline {
             const top = Math.max(1, this.max ?? Math.max(...this.data.flat(), 1));
             const step = width / Math.max(1, this.capacity - 1);
             // Quiet guides so a graph that is still filling reads as a chart.
-            cr.setSourceRGBA(1, 1, 1, 0.06);
+            cr.setSourceRGBA(1, 1, 1, STROKE.subtle);
             cr.setLineWidth(scale);
             for (const fraction of [0.25, 0.5, 0.75]) {
                 const y = Math.round(height * fraction) + 0.5;
@@ -378,7 +431,7 @@ export class Sparkline {
                 cr.lineTo(width, y);
             }
             cr.stroke();
-            cr.setSourceRGBA(1, 1, 1, 0.1);
+            cr.setSourceRGBA(1, 1, 1, STROKE.rest);
             cr.moveTo(0, height - 0.5);
             cr.lineTo(width, height - 0.5);
             cr.stroke();
@@ -464,7 +517,7 @@ export class Tooltip {
             x - px + (button.width - width) / 2)));
         this.actor.set_position(left, Math.round(y - py - height - 6));
         this.actor.remove_all_transitions();
-        this.actor.ease({opacity: 255, duration: 120, mode: Clutter.AnimationMode.EASE_OUT_QUAD});
+        this.actor.ease({opacity: 255, duration: MOTION.fast, mode: Clutter.AnimationMode.EASE_OUT_QUAD});
     }
 
     hide() {

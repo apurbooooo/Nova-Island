@@ -6,10 +6,10 @@ The calendar icon opens GNOME’s original calendar and notifications menu. It s
 
 ## Install
 
-Install the 0.5.4 bundle from the project directory with Fish. The bundle uses the existing extension UUID and preserves GSettings values.
+Install the 0.6.0 bundle from the project directory with Fish. The bundle uses the existing extension UUID and preserves GSettings values.
 
 ```fish
-gnome-extensions install --force ./dist/nova-island@fromapurbo-0.5.4.shell-extension.zip
+gnome-extensions install --force ./dist/nova-island@fromapurbo-0.6.0.shell-extension.zip
 set -l data_dir ~/.local/share
 if set -q XDG_DATA_HOME; and test -n "$XDG_DATA_HOME"
     set data_dir "$XDG_DATA_HOME"
@@ -30,7 +30,7 @@ To rebuild the bundle from this directory, run `gnome-extensions pack --force --
 
 ## Customization Studio
 
-The Appearance, Layout, Motion, Modules, Media, and Presets pages apply changes immediately. The preferences window includes a sample of the compact and expanded clock with the current type, palette, border, shadow, and glass treatment. Choose NOVA Dark, Midnight, Frosted Glass, Minimal Black, Aurora, or Custom. Glass uses a translucent color, border, and shadow.
+The Appearance, Layout, Motion, Modules, Media, and Presets pages apply changes immediately. NOVA Island's shape is **Meniscus**: the pill's top edge stays on the panel and its sides flare into the panel's bottom edge (at rest nothing is drawn below the panel, so windows are never covered), and when the island opens two shoulders spread from that flare and the body hangs from them as one surface, with a short cyan reflection on one shoulder. The preferences window draws an approximation of the compact and expanded island with the same silhouette code as the Shell, switches between Compact and Expanded, and can replay the motion with your Motion settings. Choose Meniscus (default), NOVA Dark, Midnight, Frosted Glass, Minimal Black, Aurora, or Custom. Your saved colours are never rewritten: if a saved theme name no longer matches the colours in effect, the Studio shows Custom and says so until you pick a theme.
 
 Presets save the current configuration in GSettings or export it as versioned JSON. NOVA checks file size, keys, types, choices, and ranges before applying an import. **Reset** restores defaults and keeps saved presets. The compact dimensions are capped by the available panel space. Layout settings move the expanded preview while the pill stays centered.
 
@@ -64,6 +64,8 @@ journalctl --user -b --grep '\[NOVA Island\]'
 
 ## Test
 
+For font rendering tests, install the bundled fonts in the isolated test XDG data directory before starting Shell and GTK. The live font tests inspect the Pango font actually used. Persistence needs two Shell processes sharing the same isolated settings profile.
+
 Validate the schema and run the Wayland smoke test from the project directory. The smoke test packages and installs the extension into the test tool’s temporary XDG directories. The compositor uses a separate Wayland socket, D-Bus session, and settings backend.
 
 ```sh
@@ -76,6 +78,7 @@ glib-compile-schemas --strict --targetdir="$test_dir" schemas
 GSETTINGS_SCHEMA_DIR="$test_dir" GSETTINGS_BACKEND=memory gjs -m tests/studio.js
 dbus-run-session -- gjs -m tests/media.js
 gjs -m tests/enhancements.js
+gjs -m tests/designTokens.js
 mkdir -m 700 "$test_dir/runtime"
 gnome-extensions pack --extra-source=src --extra-source=applications --extra-source=LICENSE --extra-source=fonts --extra-source=tools --extra-source=INSTALL.txt --out-dir="$test_dir" .
 unzip -tq "$test_dir/nova-island@fromapurbo.shell-extension.zip"
@@ -88,7 +91,7 @@ env -u DISPLAY -u WAYLAND_DISPLAY \
     "$PWD/tests/smoke.js"
 ```
 
-To capture every redesigned module, run the same command with `tests/designShots.js` and set `NOVA_TEST_SCREENSHOTS` to an existing directory. Optional `NOVA_TEST_MODULES` limits the capture to a comma-separated module list.
+Run `gjs -m tests/meniscus.js` for the silhouette geometry and the 70/175/280 ms choreography without a Shell (with `NOVA_TEST_SCREENSHOTS`, it also writes the milestone frames). Run `tests/motionSmoke.js` the same way as the smoke test to check the Meniscus expansion without surface resizing, calendar reachability during expansion, reversal in both directions, fast repeated clicking, ripple, module-switch and dock-indicator motion, and reduced motion. Run `tests/studioPreviewSmoke.js` to check the Customization Studio preview and theme honesty in real GTK. Run `tests/scaleBoundarySmoke.js` (`NOVA_SCALES`, default `1,1.25,2`) to check the panel boundary per monitor scale: no compact pixels below the panel, the body hanging from the panel line, pointer crossing, and calendar access by pick and real click; 2x needs a virtual monitor of at least 2560×1440. With `NOVA_TEST_SCREENSHOTS`, `tests/mediaShots.js` captures Media, the artwork accent transition and Lyrics, and `tests/studioWindowSmoke.js` captures every page of the real preferences window (`NOVA_ROOT` selects the build). With `NOVA_TEST_SCREENSHOTS` set, `tests/motionFrames.js` records frame sequences of expand, switch, collapse, and a mid-motion reversal. To capture every redesigned module, run the same command with `tests/designShots.js` and set `NOVA_TEST_SCREENSHOTS` to an existing directory. Optional `NOVA_TEST_MODULES` limits the capture to a comma-separated module list.
 
 Set `SHELL_BACKGROUND_IMAGE` to an installed image if the example path is absent. The test prints a `PASS` line for each group of assertions and exits with an error if an assertion fails. To test Classic with this command, add `GNOME_SHELL_SESSION_MODE=classic` to the environment passed to `dbus-run-session`. To test media in Shell, run the same command with `tests/mediaSmoke.js`.
 

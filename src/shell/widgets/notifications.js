@@ -4,7 +4,7 @@ import St from 'gi://St';
 import * as MessageTray from 'resource:///org/gnome/shell/ui/messageTray.js';
 
 import {NotificationManager} from '../notificationManager.js';
-import {bindTheme, box, card, chip, emptyState, header, icon, iconButton, inkFor, label,
+import {TONES, accentFillStyle, bindTheme, box, chip, emptyState, header, icon, iconButton, label,
     pillButton, setEnabled} from '../ui/kit.js';
 
 function age(time) {
@@ -22,7 +22,7 @@ export function createNotificationsWidget(lifecycle, onChanged, settings) {
     const compactIcon = icon('preferences-system-notifications-symbolic', 14);
     const count = label('Notifications');
     const badge = label('', 'nova-notifications-badge', {y_align: Clutter.ActorAlign.CENTER});
-    bindTheme(badge, theme => (badge.style = `background-color: ${theme.accent}; color: ${inkFor(theme.accent)};`));
+    bindTheme(badge, theme => (badge.style = accentFillStyle(theme.accent)));
     compact.add_child(compactIcon);
     compact.add_child(count);
     compact.add_child(badge);
@@ -45,7 +45,10 @@ export function createNotificationsWidget(lifecycle, onChanged, settings) {
     let manager;
     const render = (peek = false) => {
         const history = manager?.history ?? [];
-        count.text = history.length ? `${history.length} new` : 'Notifications';
+        // While a new notification borrows the compact slot it names its
+        // source only; titles stay inside the island.
+        count.text = peek && history[0]?.source ? history[0].source
+            : history.length ? `${history.length} new` : 'Notifications';
         badge.visible = false;
         setEnabled(clear, history.length > 0);
         clear.opacity = history.length ? 255 : 0;
@@ -65,7 +68,7 @@ export function createNotificationsWidget(lifecycle, onChanged, settings) {
                     : 'New notifications will appear here while you’re signed in.'}));
         } else {
             history.forEach((entry, index) => {
-                const item = card('nova-notifications-item', false, {x_expand: true});
+                const item = box({style_class: 'nova-notifications-item', x_expand: true});
                 const appIcon = new St.Bin({style_class: 'nova-notifications-app-icon',
                     y_align: Clutter.ActorAlign.CENTER,
                     child: entry.icon ? new St.Icon({gicon: entry.icon, icon_size: 18})
@@ -73,23 +76,28 @@ export function createNotificationsWidget(lifecycle, onChanged, settings) {
                 const text = box({vertical: true, x_expand: true, y_align: Clutter.ActorAlign.CENTER});
                 const meta = box({style: 'spacing: 6px;'});
                 meta.add_child(label(entry.source || 'Application', 'nova-notifications-source'));
-                if (entry.time)
-                    meta.add_child(label(`· ${age(entry.time)}`, 'nova-notifications-source nova-faint'));
                 if (entry.urgency >= MessageTray.Urgency.HIGH) {
                     const critical = entry.urgency >= MessageTray.Urgency.CRITICAL;
                     meta.add_child(new St.Widget({style_class: `nova-notifications-priority ${critical
                         ? 'nova-priority-critical' : 'nova-priority-high'}`, y_align: Clutter.ActorAlign.CENTER}));
                     meta.add_child(label(critical ? 'Critical' : 'High priority',
-                        `nova-notifications-source`, {style: `color: ${critical ? '#ff9a9a' : '#ffcf7f'};`}));
+                        `nova-notifications-source`, {style: `color: ${critical ? TONES.danger : TONES.warning};`}));
                 }
                 text.add_child(meta);
                 text.add_child(label(entry.title || '(No title)', 'nova-notifications-title', {wrap: true}));
                 const dismiss = iconButton({iconName: 'window-close-symbolic', size: 12,
                     accessibleName: `Remove ${entry.title} from NOVA history`,
                     callback: () => manager.dismiss(index)});
+                // Time and dismiss share a right-aligned column across rows.
+                const trailing = box({vertical: true, style_class: 'nova-notifications-trailing',
+                    y_align: Clutter.ActorAlign.CENTER});
+                trailing.add_child(label(entry.time ? age(entry.time) : '', 'nova-notifications-time',
+                    {x_align: Clutter.ActorAlign.END}));
+                dismiss.x_align = Clutter.ActorAlign.END;
+                trailing.add_child(dismiss);
                 item.add_child(appIcon);
                 item.add_child(text);
-                item.add_child(dismiss);
+                item.add_child(trailing);
                 list.add_child(item);
             });
         }

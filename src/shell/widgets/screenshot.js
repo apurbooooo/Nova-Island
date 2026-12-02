@@ -8,17 +8,14 @@ import {PortalRequest} from '../../desktop/portal.js';
 import {readFile} from '../../desktop/io.js';
 import {toolView} from './desktopShared.js';
 import Clutter from 'gi://Clutter';
-import {bindTheme, box, card, chip, icon, label, pillButton, rgbaCss, setChip, setEnabled} from '../ui/kit.js';
+import {TONES, bindTheme, box, card, chip, icon, label, pillButton, setChip, setEnabled, tintStyle} from '../ui/kit.js';
 
 // Large action card: tinted icon, title, and description.
 function actionCard({name, iconName, title, body, tint, callback}) {
     const content = box({vertical: true, style_class: 'nova-shot-card', x_expand: true});
     const badge = new St.Bin({style_class: 'nova-shot-icon', child: icon(iconName, 20),
         x_align: Clutter.ActorAlign.START});
-    bindTheme(badge, theme => {
-        const color = tint ?? theme.accent;
-        badge.style = `background-color: ${rgbaCss(color, 0.18)}; color: ${color};`;
-    });
+    bindTheme(badge, theme => (badge.style = tintStyle(tint ?? theme.accent)));
     content.add_child(badge);
     content.add_child(label(title, 'nova-card-title'));
     content.add_child(label(body, 'nova-caption', {wrap: true}));
@@ -75,7 +72,7 @@ export function createScreenshotWidget(lifecycle, onChanged, settings) {
         catch { armed = false; setStatus(_('Capture unavailable'), 'danger', _('Unavailable')); }
     }}));
     actions.add_child(actionCard({name: 'nova-screenshot-record', iconName: 'media-record-symbolic',
-        title: _('Record'), body: _('Full screen or an area, with GNOME’s stop control'), tint: '#ff7a7a',
+        title: _('Record'), body: _('Full screen or an area, with GNOME’s stop control'), tint: TONES.danger,
         callback: () => {
             if (allowed()) {
                 onChanged('close');
@@ -137,7 +134,6 @@ export function createScreenshotWidget(lifecycle, onChanged, settings) {
     const setReady = ready => {
         setEnabled(save, ready);
         setEnabled(copy, ready);
-        copy.opacity = ready ? 255 : 120;
         if (!ready) {
             preview.style = null;
             preview.child.visible = true;
