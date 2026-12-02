@@ -9,6 +9,7 @@ import {EventEmitter as EventBus} from 'resource:///org/gnome/shell/misc/signals
 import {ModuleScroll} from '../shared/moduleScroll.js';
 import {CONTENT_TOP, IslandShape, PILL_CLEARANCE} from '../shared/meniscus.js';
 import {MODULES, MODULE_ICONS, meniscusPaint} from '../shared/studio.js';
+import {CHARGE_TIMING} from '../shared/battery.js';
 import {IslandScrollAction} from './islandScrollAction.js';
 import {AnimationEngine, motionEnabled} from './animationEngine.js';
 import {MeniscusLayer} from './meniscusLayer.js';
@@ -17,6 +18,8 @@ import {PanelAdapter, PanelPlacement} from './panelAdapter.js';
 import {StateManager} from './stateManager.js';
 import {Emphasis, applyAppearance, applyPinnedStyle, contentAlignment, emphasisFor} from './themeManager.js';
 import {Theme, Tooltip} from './ui/kit.js';
+
+const CHARGE_GLINT = '#4fe3c1';  // Meniscus cyan-green, independent of the battery level
 
 export class IslandController {
     #lifecycle;
@@ -649,6 +652,10 @@ export class IslandController {
             this.#collapseImmediately();
             return;
         }
+        if (id === 'clock' && ['layout', 'charging', 'discharging'].includes(peek)) {
+            this.#onCharging(peek);
+            return;
+        }
         if (peek === 'preferences') {
             this.#collapseImmediately();
             this.#openPreferences();
@@ -672,6 +679,40 @@ export class IslandController {
             this.#trackPreview(id, typeof peek === 'number' ? peek : undefined);
         this.#updateAccessibleName();
         this.#queueLayout();
+    }
+
+    // The charger was connected or removed. The clock borrows the compact slot
+    // for its announcement only while the island is compact; an expanded or
+    // pinned island keeps its module and only shows the edge reflection.
+    #onCharging(peek) {
+        // Called from the announcement's frame callback, before this frame's
+        // layout: sizing now (not at idle) keeps the glass in step with the content.
+        if (peek === 'layout') {
+            this.#syncLayout();
+            return;
+        }
+        const clock = this.#instances.get('clock');
+        if (peek === 'discharging') {
+            if (this.#borrowed === 'clock') {
+                this.#endBorrow();
+                this.#updateWidgets();
+            }
+            return;
+        }
+        if (!motionEnabled(this.#settings) || !this.#settings.get('battery-animation', true))
+            return;
+        this.#meniscus.glint(CHARGE_GLINT, Math.round(CHARGE_TIMING.sweep * 100 / this.#settings.motion.speed));
+        if (this.#state.expanded || this.#state.pinned || !this.#compactControl.mapped)
+            return;
+        this.#borrowCompact('clock', 0);
+        this.#updateWidgets();
+        const duration = clock.announce();
+        if (duration > 0)
+            this.#borrowCompact('clock', duration);
+        else
+            this.#endBorrow();
+        this.#updateWidgets();
+        this.#updateAccessibleName();
     }
 
     #onSettingsChanged(key) {
@@ -792,8 +833,12 @@ export class IslandController {
         const allowed = (this.#compact || this.#expanded) && monitor && !monitor.inFullscreen && !Main.overview.visible &&
             Main.sessionMode.hasWindows && !Main.sessionMode.isLocked;
         const workArea = allowed ? Main.layoutManager.getWorkAreaForMonitor(monitor.index) : null;
+        const layout = this.#settings.layout;
+        // The clock's charging announcement widens the compact island briefly.
+        if (!this.#state.expanded)
+            layout.compactWidth += this.#compact?.compactBoost ?? 0;
         const placement = this.#panel.sync(allowed ? monitor : null, workArea,
-            this.#settings.layout, this.#theme.scale_factor);
+            layout, this.#theme.scale_factor);
         if (placement !== this.#placement) {
             this.#placement = placement;
             this.#anchor = null;

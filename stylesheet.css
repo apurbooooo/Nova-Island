@@ -534,6 +534,28 @@
     background-color: #a99cff;
 }
 
+.nova-battery {
+    spacing: 6px;
+}
+
+.nova-battery-percent {
+    font-size: 12px;
+    font-weight: 600;
+    font-feature-settings: "tnum";
+}
+
+.nova-battery-level {
+    font-size: 14px;
+    font-weight: 600;
+    font-feature-settings: "tnum";
+}
+
+.nova-battery-headline {
+    font-size: 13px;
+    font-weight: 600;
+    font-feature-settings: "tnum";
+}
+
 .nova-island-time {
     font-size: 14px;
     font-weight: 600;

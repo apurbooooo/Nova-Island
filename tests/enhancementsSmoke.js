@@ -156,7 +156,7 @@ export async function run() {
     print('PASS all ten clock families resolved in real compact/expanded St/Pango; system default and compact spacing preserved');
     }
 
-    const ids = ['clock', 'clipboard', 'emoji', 'screenshot', 'system-monitor', 'quick-settings'];
+    const ids = ['clock', 'quick-settings', 'clipboard', 'emoji', 'screenshot', 'system-monitor'];
     for (const id of ['media', 'notifications', 'productivity']) settings.set_boolean(`${id}-enabled`, false);
     const selected = () => ids.find(id => actor(`nova-module-${id}`).has_style_class_name('nova-media-selected'));
     const wheel = async (direction, navigation = true) => {
@@ -187,12 +187,12 @@ export async function run() {
     pointer.notify_scroll_continuous(GLib.get_monotonic_time(), 0, 5,
         Clutter.ScrollSource.FINGER, Clutter.ScrollFinishFlags.NONE);
     await sleep(550);
-    assert(selected() === 'clipboard', 'accumulated touchpad motion did not switch exactly once');
+    assert(selected() === 'quick-settings', 'accumulated touchpad motion did not switch exactly once');
     await select('clock');
-    settings.set_boolean('clipboard-enabled', false);
+    settings.set_boolean('quick-settings-enabled', false);
     await sleep(300);
     await wheel(Clutter.ScrollDirection.DOWN);
-    assert(selected() === 'emoji', `disabled module not skipped: ${selected()}`);
+    assert(selected() === 'clipboard', `disabled module not skipped: ${selected()}`);
     await select('system-monitor');
     await sleep(2400);
     await until(() => actor('nova-system-monitor-values').text.includes('CPU'), 'real CPU sample');

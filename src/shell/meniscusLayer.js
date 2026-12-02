@@ -23,6 +23,8 @@ export class MeniscusLayer {
     #mediaColor = null;
     #artwork = null;
     #target = null;
+    #glint = null;
+    #glintTimeline = null;
 
     constructor(parent, sibling, compactHost) {
         this.#area = new St.DrawingArea({name: 'nova-meniscus', reactive: false, visible: false});
@@ -63,7 +65,6 @@ export class MeniscusLayer {
             sameBox(geometry.expanded, previous.expanded))
             return;
         this.#geometry = geometry;
-        this.#compactArea.set_size(geometry.compact.width, geometry.compact.height);
         this.#fit();
         this.#queueRepaint();
     }
@@ -118,6 +119,25 @@ export class MeniscusLayer {
             this.#accentTimeline = null;
         });
         this.#accentTimeline = timeline;
+        timeline.start();
+    }
+
+    // A single reflection travelling along the glass edge, then gone.
+    glint(color, duration) {
+        this.#glintTimeline?.stop();
+        const channels = hexToChannels(color);
+        const timeline = new Clutter.Timeline({actor: this.#area, duration});
+        const frame = at => {
+            this.#glint = at < 1 ? {at, color: channels} : null;
+            this.#queueRepaint();
+        };
+        timeline.connect('new-frame', () => frame(timeline.get_progress()));
+        timeline.connect('stopped', () => {
+            if (this.#glintTimeline === timeline)
+                this.#glintTimeline = null;
+            frame(1);
+        });
+        this.#glintTimeline = timeline;
         timeline.start();
     }
 
@@ -198,6 +218,7 @@ export class MeniscusLayer {
     destroy() {
         this.stop();
         this.#accentTimeline?.stop();
+        this.#glintTimeline?.stop();
         this.#area.destroy();
         this.#compactArea.destroy();
     }
@@ -210,13 +231,19 @@ export class MeniscusLayer {
         this.#area.queue_repaint();
     }
 
+    // The Pill's glass fills its slot and is drawn from the slot's live box, so
+    // it stays in step with the content while the slot resizes (the stored
+    // geometry is only refreshed after layout).
     #repaintCompact(area) {
         if (!this.#paintCompact || !this.#paint)
             return;
-        const {x, y} = this.#geometry.compact;
+        const [x, y] = area.get_transformed_position();
+        const [width, height] = area.get_transformed_size();
+        const live = width > 0 && height > 0 ? {x, y, width, height} : this.#geometry.compact;
         const cr = area.get_context();
-        cr.translate(-x, -y);
-        paintShape(cr, this.shape, {...this.#paint, accent: this.#accent, artwork: this.#artwork});
+        cr.translate(-live.x, -live.y);
+        paintShape(cr, shapeAt({...this.#geometry, compact: live}, this.#progress),
+            {...this.#paint, accent: this.#accent, artwork: this.#artwork, glint: this.#glint});
         cr.$dispose();
     }
 
@@ -236,7 +263,7 @@ export class MeniscusLayer {
             cr.clip();
         }
         cr.translate(-box.x1, -box.y1);
-        paintShape(cr, shape, {...this.#paint, accent: this.#accent, artwork: this.#artwork});
+        paintShape(cr, shape, {...this.#paint, accent: this.#accent, artwork: this.#artwork, glint: this.#glint});
         cr.$dispose();
     }
 

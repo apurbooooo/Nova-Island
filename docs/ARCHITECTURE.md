@@ -94,9 +94,16 @@ The existing settings schema and path are retained. The preferences process bind
 | Appearance | `border-radius`, `border-thickness`, `border-opacity`, `shadow-intensity`, `shadow-blur`, `shadow-spread`, `surface-color`, `border-color`, `accent-color`, `text-color`, `secondary-text-color`, `clock-font-size`, `compact-spacing`, `expanded-spacing`, `content-alignment`, `theme`, `saved-presets` |
 | Motion and input | `expand-duration`, `collapse-duration`, `content-fade-duration`, `animation-intensity`, `animation-style`, `hover-expand`, `click-to-pin` |
 | Modules | `clock-enabled`, `clock-compact`, `clock-expanded`, `clock-priority`, `media-enabled`, `media-compact`, `media-expanded`, `media-priority`, `default-expanded-module` |
+| Battery | `battery-indicator`, `battery-percentage`, `battery-animation`, `battery-time-to-full` |
 | Media | `media-expanded-layout`, `media-title-size`, `media-artist-size`, `media-control-size`, `media-animations`, `media-artwork-cache`, `media-artwork`, `remote-artwork`, `artwork-size`, `media-visualizer`, `visualizer-intensity`, `track-previews`, `track-preview-duration`, `default-player`, `last-player`, `player-priority`, `lyrics-enabled`, `lyrics-mode` |
 
 The existing `glass-opacity` setting now accepts 0–100 percent and keeps its 94 percent default. Existing dimensions, offsets, animation speed, reduced motion, leave delay, and floating fallback retain their keys and defaults.
+
+## Battery runtime
+
+`src/shell/upower.js` holds one `Gio.DBusProxy` for `org.freedesktop.UPower` at `/org/freedesktop/UPower/devices/DisplayDevice`, the aggregate of all batteries. It reacts to `g-properties-changed` and `notify::g-name-owner`, so UPower restarts and resume are picked up without polling. GDBusProxy reloads all properties when the name returns. `src/shared/battery.js` maps `IsPresent`, `Type`, `State`, `Percentage` and `TimeToFull` to charging, full, pending, discharging or unknown, or to null when no battery is present. It also detects real plug and unplug edges, maps the continuous colour scale, and paints the ring and the battery with Cairo. Startup, reconnection, unknown readings and level changes never count as a plug-in.
+
+The clock widget draws the glyph on an `St.DrawingArea` in the dot's place. Frame-driven tweens run on the compact actor and land on their end state if it unmaps. On a plug-in, the widget raises a `charging` peek. If the island is compact, the controller lends the clock the compact slot, as a notification borrows it, and calls `announce()`. The announcement's `compactBoost` widens the compact geometry through the normal panel layout, so the panel's clearance still caps it. The Meniscus layer paints one glint along the glass edge. An expanded or pinned island gets only the glint. The test seam `NOVA_UPOWER_BUS=session` reads a mock DisplayDevice from the session bus.
 
 ## Media runtime
 

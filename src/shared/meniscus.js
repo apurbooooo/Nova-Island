@@ -279,6 +279,22 @@ export function paintShape(cr, shape, paint) {
         cr.stroke();
     }
 
+    // One band of light travelling left to right along the edge (charger connected).
+    if (paint.glint) {
+        const {at, color} = paint.glint;
+        const x = shape.left + width * at;
+        const half = Math.max(18 * s, width * 0.16);
+        const band = new Cairo.LinearGradient(x - half, 0, x + half, 0);
+        const alpha = 0.9 * Math.sin(Math.PI * at);
+        band.addColorStopRGBA(0, ...color, 0);
+        band.addColorStopRGBA(0.5, ...color, alpha);
+        band.addColorStopRGBA(1, ...color, 0);
+        trace(cr, shape, true);
+        cr.setLineWidth(1.6 * s);
+        cr.setSource(band);
+        cr.stroke();
+    }
+
     const reflection = notch ? shape.flare : shape.anchor.radius;
     if (reflection > 0) {
         const shine = new Cairo.LinearGradient(0, shape.top, 0, shape.top + (notch ? shape.shoulder : reflection));

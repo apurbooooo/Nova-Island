@@ -5,8 +5,8 @@
   "shell-version": [
     "51"
   ],
-  "version": 14,
-  "version-name": "0.6.0",
+  "version": 15,
+  "version-name": "0.6.1",
   "settings-schema": "org.gnome.shell.extensions.nova-island",
   "session-modes": [
     "user"

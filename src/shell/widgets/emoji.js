@@ -13,7 +13,9 @@ const DIRECTIONS = new Map([
 
 export function createEmojiWidget(lifecycle, onChanged, settings) {
     const view = toolView('emoji', _('Emoji'), {subtitle: _('Choose to copy, then paste anywhere'),
-        fit: {minWidth: 456, maxHeight: 500, minHeight: 360}});
+        // minHeight + the controller's CONTENT_TOP (28) = maxHeight: one fixed height, so the
+        // short Recent view (one row) opens as tall as a full category and never resizes.
+        fit: {minWidth: 456, maxHeight: 500, minHeight: 472}});
     const search = searchEntry('nova-emoji-search', _('Search emoji, symbols, kaomoji'), _('Search emoji'));
     view.expanded.insert_child_at_index(search, 1);
     const tabs = segmented([['recent', _('Recent'), 'emoji-recent-symbolic'],

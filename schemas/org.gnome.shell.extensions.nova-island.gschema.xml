@@ -220,6 +220,22 @@
       <default>50</default>
       <summary>Clock priority</summary>
     </key>
+    <key name="battery-indicator" type="b">
+      <default>true</default>
+      <summary>Show the battery indicator before the compact clock</summary>
+    </key>
+    <key name="battery-animation" type="b">
+      <default>true</default>
+      <summary>Animate the island when the charger is connected</summary>
+    </key>
+    <key name="battery-percentage" type="b">
+      <default>true</default>
+      <summary>Show the battery percentage in the compact clock</summary>
+    </key>
+    <key name="battery-time-to-full" type="b">
+      <default>true</default>
+      <summary>Show the estimated time to full while charging, when UPower reports one</summary>
+    </key>
     <key name="default-expanded-module" type="s">
       <choices>
         <choice value="auto"/>
@@ -430,7 +446,7 @@
     <key name="quick-settings-enabled" type="b"><default>false</default></key>
     <key name="quick-settings-compact" type="b"><default>false</default></key>
     <key name="quick-settings-expanded" type="b"><default>true</default></key>
-    <key name="quick-settings-priority" type="i"><range min="0" max="100"/><default>30</default></key>
+    <key name="quick-settings-priority" type="i"><range min="0" max="100"/><default>49</default></key>
     <key name="clipboard-capture" type="b"><default>false</default></key>
     <key name="clipboard-limit" type="i"><range min="1" max="100"/><default>30</default></key>
     <key name="clipboard-retention" type="i"><range min="1" max="1440"/><default>30</default></key>

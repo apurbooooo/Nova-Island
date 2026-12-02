@@ -61,6 +61,14 @@ export default class NovaIslandPreferences extends ExtensionPreferences {
 
         const modules = page('Modules', 'application-x-addon-symbolic');
         addModuleControls(modules, settings, window);
+        if (has('battery-indicator')) {
+            const battery = group(modules, 'Battery', 'Read from UPower on this device. Hidden when no battery is present.');
+            toggle(battery, settings, 'battery-indicator', 'Battery indicator', 'Replaces the dot before the compact clock.');
+            toggle(battery, settings, 'battery-percentage', 'Show percentage');
+            toggle(battery, settings, 'battery-animation', 'Charging animation',
+                'Widen the island briefly when the charger is connected. Reduced motion turns it off.');
+            toggle(battery, settings, 'battery-time-to-full', 'Time to full', 'Shown in the charging announcement when available.');
+        }
         if (has('media-enabled'))
             addMediaControls(page('Media', 'audio-x-generic-symbolic'), settings, window);
         if (has('notifications-enabled')) {

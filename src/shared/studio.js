@@ -73,9 +73,10 @@ export const THEMES = Object.freeze({
 export const ALIGNMENTS = [['start', 'Start'], ['center', 'Center'], ['end', 'End']];
 export const ANIMATIONS = [['nova', 'NOVA'], ['smooth', 'Smooth'], ['spring', 'Spring'], ['fade', 'Fade']];
 export const COLOR_PATTERN = /^#[0-9a-f]{6}$/i;
-export const MODULES = [['clock', 'Clock'], ['media', 'Media Player'], ['notifications', 'Notifications'],
-    ['productivity', 'Productivity'], ['clipboard', 'Clipboard'], ['emoji', 'Emoji'],
-    ['screenshot', 'Screenshot Studio'], ['system-monitor', 'System Monitor'], ['quick-settings', 'Quick Settings']];
+// Dock, wheel and Modules page order: Clock, Quick Settings, then the rest.
+export const MODULES = [['clock', 'Clock'], ['quick-settings', 'Quick Settings'], ['media', 'Media Player'],
+    ['notifications', 'Notifications'], ['productivity', 'Productivity'], ['clipboard', 'Clipboard'],
+    ['emoji', 'Emoji'], ['screenshot', 'Screenshot Studio'], ['system-monitor', 'System Monitor']];
 export const MODULE_ICONS = Object.freeze({
     clock: 'preferences-system-time-symbolic',
     media: 'audio-x-generic-symbolic',
