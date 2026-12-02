@@ -5,7 +5,7 @@ INSTALL
 
 From the repository root, run:
 
-  ./scripts/install.sh
+  bash scripts/install.sh
 
 The script strictly compiles the current GSettings schema in a temporary
 directory, builds the extension, adds schemas/gschemas.compiled to the bundle,
